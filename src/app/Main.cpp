@@ -6484,7 +6484,7 @@ private:
                 request.profile = static_cast<risco::AlbumMusicProfile>(profileId - 1);
                 request.arrangeByParts = arrangementId == 1;
                 request.source = sources[static_cast<std::size_t>(sourceId - 1)];
-                request.generatorVersion = 5;
+                request.generatorVersion = 6;
                 if (!parseAlbumTrackProfiles(trackProfilesText, request.trackCount, request.trackProfiles)) {
                     safeThis->status.setText(safeThis->uiText(
                         "Perfis inválidos. Use uma sequência O, R, C ou - (por exemplo: C,R,-,O).",
@@ -6530,6 +6530,14 @@ private:
             uiText("Original", "Original", "Original", "Original"),
             uiText("Parentesco", "Related", "Parenté", "Afinidad"),
             uiText("Contraste", "Contrasting", "Contraste", "Contraste")};
+        const juce::StringArray timbres{
+            uiText("Seno / função", "Sine / function", "Sinus / fonction", "Seno / función"),
+            "Trio chip",
+            uiText("AY · tons", "AY · tones", "AY · tons", "AY · tonos"),
+            uiText("AY · misto", "AY · mixed", "AY · mixte", "AY · mixto"),
+            uiText("AY · ruído", "AY · noise", "AY · bruit", "AY · ruido"),
+            "AY-3-8910",
+            "YM2149"};
         const juce::StringArray motifVoices{
             uiText("melodia", "melody", "mélodie", "melodía"),
             uiText("baixo", "bass", "basse", "bajo"),
@@ -6557,12 +6565,15 @@ private:
                 uiText(" compassos · ", " bars · ", " mesures · ", " compases · ") +
                 forms[static_cast<int>(plan.form)];
             if (plan.generatorVersion >= 3) {
-                const auto color = risco::seedTrackSeedPresetV3(plan.seed);
+                const auto color = plan.generatorVersion >= 6
+                    ? risco::seedTrackSeedPresetV6(plan.seed)
+                    : risco::seedTrackSeedPresetV3(plan.seed);
                 const auto meter = color.compoundSixEight ? juce::String("6/8")
                     : juce::String(color.beatsPerBar) + "/4";
                 summary += utf8(" · ") + utf8(risco::pitchClassName(color.tonic)) + " " +
                     juce::String::fromUTF8(risco::formulaScaleName(color.scale)) + " · " + meter +
-                    " · " + juce::String(color.bitDepth) + " bit";
+                    " · " + juce::String(color.bitDepth) + " bit · " +
+                    timbres[std::clamp(color.timbreMode, 0, 6)];
             }
             if (plan.form != risco::SeedTrackForm::original)
                 summary += juce::String(" · ") + pulses[static_cast<int>(plan.pulse)] +
@@ -6904,7 +6915,7 @@ private:
                     }
                 }
                 risco::SeedTrackOptions options;
-                options.generatorVersion = 5;
+                options.generatorVersion = 6;
                 options.form = formChoice->getSelectedId() == 2
                     ? risco::SeedTrackForm::collage : risco::SeedTrackForm::arc;
                 options.arrangeByParts = arrangementChoice->getSelectedId() == 1;
@@ -7124,8 +7135,19 @@ private:
         const auto channels = seedTrackChannelLabels();
         const auto parts = risco::seedTrackParts(candidate->compositionSeed, options);
         const int durationBars = options.arrangeByParts ? parts.back().endBlock * 4 : options.durationBars;
-        const auto color = options.generatorVersion >= 3
-            ? risco::seedTrackSeedPresetV3(candidate->compositionSeed) : risco::SeedTrackSeedPreset{};
+        const auto color = options.generatorVersion >= 6
+            ? risco::seedTrackSeedPresetV6(candidate->compositionSeed)
+            : options.generatorVersion >= 3
+                ? risco::seedTrackSeedPresetV3(candidate->compositionSeed)
+                : risco::SeedTrackSeedPreset{};
+        const juce::StringArray timbres{
+            uiText("Seno / função", "Sine / function", "Sinus / fonction", "Seno / función"),
+            "Trio chip",
+            uiText("AY · tons", "AY · tones", "AY · tons", "AY · tonos"),
+            uiText("AY · misto", "AY · mixed", "AY · mixte", "AY · mixto"),
+            uiText("AY · ruído", "AY · noise", "AY · bruit", "AY · ruido"),
+            "AY-3-8910",
+            "YM2149"};
         if (options.motifStem >= 0) {
             const auto& returnPart = parts[static_cast<std::size_t>(risco::SeedTrackPartName::returnSection)];
             const auto motifVoice = [&channels](int stem, unsigned active) -> juce::String {
@@ -7212,7 +7234,7 @@ private:
                     (color.compoundSixEight ? juce::String("6/8") : juce::String(color.beatsPerBar) + "/4") +
                     " · " + juce::String(color.bitDepth) + " bit · " +
                     uiText("timbre ", "timbre ", "timbre ", "timbre ") +
-                    juce::String(candidate->timbreMode) + " · shape " + juce::String(candidate->shapeMode) +
+                    timbres[std::clamp(candidate->timbreMode, 0, 6)] + " · shape " + juce::String(candidate->shapeMode) +
                     " · drive " + juce::String(candidate->shapeDrive, 2) + "\n"
                 : juce::String()) +
             uiText("Células: ", "Cells: ", "Cellules : ", "Células: ") + juce::String(candidate->cellCount) +

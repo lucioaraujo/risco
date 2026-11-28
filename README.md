@@ -47,6 +47,9 @@ Generator V5 gives each track a home scale: lower surprise keeps it stable,
 and higher surprise can move through related scales in development and the
 break before returning home. This keeps seed variation connected to the track's
 tonal center.
+Generator V6 adds the historical AY-3-8910 and YM2149 synthesis models to
+the automatic timbre palette alongside the Risco, Trio chip and AY study
+sounds. The review names the selected engine before saving.
 
 ## Generative albums
 
@@ -65,8 +68,9 @@ return; high surprise also reverses the attack order. The opening remains the
 original motif. The **Retorno do motivo** choice defaults to Automatic, or can
 be set manually to Literal, Mirror, or Mirror + retrograde independently of
 surprise. Generator V3 applies the expanded seed-led grammar to new tracks;
-V4 guarantees the motif's return voice in the arrangement; V5 also shapes a
-seed-led harmonic arc. Older V1–V4 tracks retain their original behavior.
+V4 guarantees the motif's return voice; V5 adds a seed-led harmonic arc; V6
+also chooses from the historical AY/YM engines. Older V1–V5 tracks retain
+their original behavior.
 
 The album planner creates up to 12 independent `.risco` projects from a
 numeric root seed, the current text or the current drawing. A text or drawing
@@ -81,8 +85,9 @@ tonic, scale, meter and bit depth. For non-original profiles, it lists the
 generated pulse, palette and surprise level before files are created.
 
 The `album.risco-manifest` records the plan and project/render checkpoints.
-Manifest V9 records V5's per-track generation choices; V8 records V4 and V7
-records V3. Manifests V6 and earlier retain their previous behavior. V7–V9 work with
+Manifest V10 records V6's per-track generation choices; V9 records V5, V8
+records V4 and V7 records V3. Manifests V6 and earlier retain their previous
+behavior. V7–V10 work with
 numeric, text and drawing seeds. Manifest V6 marks earlier text- and
 drawing-based albums whose returns develop by surprise level; V5 preserves the
 earlier literal motif return. Numeric albums made by earlier versions use V1

@@ -63,7 +63,7 @@ struct SeedTrackOptions {
     int motifStem = -1;
     int motifReturnStem = -1; // Use motifStem when a separate return voice is absent.
     std::array<SeedTrackPartEdit, seedTrackPartCount> partEdits{};
-    int generatorVersion = 1; // V1 legacy, V2 motif development, V3 seed grammar, V4 motif return, V5 harmonic arc.
+    int generatorVersion = 1; // V1 legacy, V2 motif development, V3 seed grammar, V4 motif return, V5 harmonic arc, V6 AY/YM palette.
     SeedTrackMotifReturn motifReturn = SeedTrackMotifReturn::automatic;
 };
 
@@ -80,6 +80,8 @@ struct SeedTrackSeedPreset {
 
 // Summarizes the stable, seed-derived starting color used by generator V3.
 SeedTrackSeedPreset seedTrackSeedPresetV3(std::uint64_t seed) noexcept;
+// V6 extends V3's palette with the historical AY-3-8910 and YM2149 models.
+SeedTrackSeedPreset seedTrackSeedPresetV6(std::uint64_t seed) noexcept;
 
 struct SeedTrackPart {
     SeedTrackPartName name = SeedTrackPartName::opening;
