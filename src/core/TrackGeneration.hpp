@@ -63,7 +63,7 @@ struct SeedTrackOptions {
     int motifStem = -1;
     int motifReturnStem = -1; // Use motifStem when a separate return voice is absent.
     std::array<SeedTrackPartEdit, seedTrackPartCount> partEdits{};
-    int generatorVersion = 1; // V1 legacy, V2 motif development, V3 expanded grammar, V4 guaranteed motif return.
+    int generatorVersion = 1; // V1 legacy, V2 motif development, V3 seed grammar, V4 motif return, V5 harmonic arc.
     SeedTrackMotifReturn motifReturn = SeedTrackMotifReturn::automatic;
 };
 

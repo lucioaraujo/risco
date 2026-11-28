@@ -29,7 +29,7 @@ struct AlbumTrackRecord {
 };
 
 struct AlbumManifest {
-    static constexpr unsigned schemaVersion = 8;
+    static constexpr unsigned schemaVersion = 9;
     std::string title;
     AlbumPlan plan;
     std::array<AlbumTrackRecord, AlbumPlan::maxTracks> tracks{};

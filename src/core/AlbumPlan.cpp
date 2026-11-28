@@ -92,7 +92,7 @@ bool makeAlbumPlan(const AlbumPlanRequest& request, AlbumPlan& destination) {
         !std::isfinite(request.tempoSpread) || request.tempoSpread < 0.0 || request.tempoSpread > 40.0 ||
         static_cast<unsigned>(request.contour) > static_cast<unsigned>(AlbumTempoContour::arc) ||
         request.profile > AlbumMusicProfile::contrasting || !validSource(request.source)) return false;
-    if (request.generatorVersion < 1 || request.generatorVersion > 4 ||
+    if (request.generatorVersion < 1 || request.generatorVersion > 5 ||
         (request.source.material == SeedTrackMaterial::none && request.generatorVersion == 2)) return false;
     for (int index = 0; index < AlbumPlan::maxTracks; ++index) {
         const auto profile = request.trackProfiles[static_cast<size_t>(index)];

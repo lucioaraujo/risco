@@ -6484,7 +6484,7 @@ private:
                 request.profile = static_cast<risco::AlbumMusicProfile>(profileId - 1);
                 request.arrangeByParts = arrangementId == 1;
                 request.source = sources[static_cast<std::size_t>(sourceId - 1)];
-                request.generatorVersion = 4;
+                request.generatorVersion = 5;
                 if (!parseAlbumTrackProfiles(trackProfilesText, request.trackCount, request.trackProfiles)) {
                     safeThis->status.setText(safeThis->uiText(
                         "Perfis inválidos. Use uma sequência O, R, C ou - (por exemplo: C,R,-,O).",
@@ -6904,7 +6904,7 @@ private:
                     }
                 }
                 risco::SeedTrackOptions options;
-                options.generatorVersion = 4;
+                options.generatorVersion = 5;
                 options.form = formChoice->getSelectedId() == 2
                     ? risco::SeedTrackForm::collage : risco::SeedTrackForm::arc;
                 options.arrangeByParts = arrangementChoice->getSelectedId() == 1;
