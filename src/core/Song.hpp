@@ -20,6 +20,11 @@ struct FormulaOrigin {
     std::string license;
 };
 
+struct TempoChange {
+    int startBeat = 0; // Absolute quarter-note position; Song::bpm applies before the first change.
+    double bpm = 120.0;
+};
+
 enum class CellRole { free, pulse, bass, harmony, melody, texture };
 enum class CellKind : std::uint8_t { inscription, generatedPhrase, formula, formulaEvents, fullTrackEvents };
 
@@ -81,6 +86,7 @@ struct Placement {
 struct Song {
     static constexpr int stemCount = 5;
     static constexpr std::size_t bankCapacity = 128;
+    static constexpr std::size_t tempoChangeCapacity = 16;
     bool compositionSeedRecipeEnabled = false;
     std::uint64_t compositionSeed = 0;
     std::uint32_t compositionSeedAlgorithm = 0;
@@ -88,6 +94,8 @@ struct Song {
     std::uint8_t compositionSeedLevel = 0; // 0 manual; 1 assisted; 2 ensemble; 3 wide.
     std::uint32_t preferredTakeId = 0; // Bank selection on project open; never replaces grid cells.
     double bpm = 120.0;
+    std::array<TempoChange, tempoChangeCapacity> tempoChanges{};
+    int tempoChangeCount = 0;
     int bitDepth = 8;
     int timbreMode = 0; // 0 original, 1 trio, 2..4 AY study, 5 AY-3-8910 historical, 6 YM2149 historical.
     int ayNoisePeriod = 16; // Study divider 1..31; no hardware register bus.
@@ -203,6 +211,10 @@ PlacementSuggestion suggestPlacement(const Song& song, std::uint32_t cellId,
                                      bool balanceSound = false,
                                      std::uint64_t generativeSeed = 0) noexcept;
 double placementStartSeconds(const Song& song, const Placement& placement) noexcept;
+int placementLengthBeats(const Song& song, const Placement& placement) noexcept;
 double placementLengthSeconds(const Song& song, const Placement& placement) noexcept;
+double songTempoAtBeat(const Song& song, double beat) noexcept;
+double songBeatToSeconds(const Song& song, double beat) noexcept;
+double songSecondsToBeat(const Song& song, double seconds) noexcept;
 
 }

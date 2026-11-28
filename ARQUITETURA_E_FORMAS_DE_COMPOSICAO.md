@@ -6,7 +6,11 @@
 duração em blocos de quatro compassos, repetir o primeiro bloco e definir
 dinâmica estável, crescendo, diminuendo ou **Arco**, que cresce até o centro e
 recua no fim. Ao mudar a duração, as partes seguintes mudam de posição e usam
-os mesmos motivos de referência. **Restaurar
+os mesmos motivos de referência. Na geração V8, cada parte também recebe um
+andamento derivado da seed. O editor mostra o valor efetivo: `0` mantém a
+escolha gerada; 40–240 BPM fixa o andamento da parte em relação ao centro da
+faixa. O controle BPM global desloca o contorno inteiro e mantém esses desvios.
+**Restaurar
 automático** devolve a parte à decisão do gerador.
 
 O Risco gera uma nova proposta com a mesma seed. O A/B conserva as duas
@@ -16,7 +20,7 @@ proveniência. Em **Salvar → Reeditar partes da faixa salva**, o Risco lê ess
 receita e reabre os controles depois que o projeto é aberto novamente.
 **Aplicar** deriva outra proposta com a mesma seed e mantém a faixa carregada
 como comparação A/B. Isso vale para projetos gerados em Por partes com receita
-V4–V7 reconhecível; projetos feitos à mão e formatos antigos sem essa
+V4–V9 reconhecível; projetos feitos à mão e formatos antigos sem essa
 proveniência continuam editáveis pela grade. Antes de exibir a ação, o Risco
 regera a estrutura e compara células, eventos e posições; se a grade foi
 alterada manualmente, a receita não é oferecida como editor ativo.
@@ -77,7 +81,9 @@ final. A seed escolhe combinações de canais dentro de cada função musical.
 A abertura pode soar com melodia, textura ou as duas. O desenvolvimento
 acrescenta baixo e ritmo, a quebra reduz o conjunto e o retorno reúne os
 cinco canais. Um final mais leve encerra a forma. Os blocos continuam usando
-o BPM da faixa. Cada parte pode ter uma curva simples de intensidade.
+um andamento próprio em V8, sobre a referência global da faixa. Cada parte
+pode ter uma curva simples de intensidade. A versão `.risco` V79 persiste os
+pontos do mapa em semínimas; V1–V78 continuam com andamento constante.
 
 O gerador cria na grade apenas as células dos canais que tocam. Cada
 ocorrência continua editável e os espaços da grade representam as pausas dos

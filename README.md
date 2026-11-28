@@ -54,6 +54,14 @@ Album generator V7 adds a shared tonal arc: the album seed chooses its home
 tonic and scale family, the opening and closing tracks use that home scale, and
 middle tracks explore related scales with common notes. Each track still gets
 its own rhythm, arrangement, timbre and seed-led development.
+Full-track generator V8 also derives a tempo contour for the five parts. The
+opening, development, break, return and ending can move at different quarter-
+note BPMs; **Edit parts** can keep the generated choice with BPM `0` or pin a
+part to a chosen BPM. The main BPM control shifts the contour together, while
+the seed recipe preserves the relative part choices. Playback, the playhead,
+preview and WAV rendering use the same beat-positioned tempo map. Projects
+without a tempo map keep their original constant BPM. `.risco` V79 stores the
+tempo map; V1–V78 projects remain readable.
 Full-track event cells have a dedicated persisted kind in `.risco` V78,
 separating generated track events from ordinary formula-event cells. Projects
 V1–V77 remain readable and their cell kinds are inferred from their saved
@@ -64,8 +72,9 @@ payloads.
 The full track and album dialogs offer **By parts** and **Continuous** arrangements.
 By parts alternates groups of channels through an opening, development, break,
 return and ending. The full track review lists each part's bars and channels.
-**Edit parts** changes channels, length, repetition and dynamics, including
-**Arch**, which rises to the center and falls away. Saved arrangements can
+**Edit parts** changes channels, length, repetition, dynamics and section BPM,
+including **Arch**, which rises to the center and falls away. BPM `0` keeps
+the seed-derived tempo; a value from 40 to 240 pins that part. Saved arrangements can
 reopen this editor through the menu **Salvar → Reeditar partes da faixa salva**
 when the project still matches its recorded recipe. The text source can prompt a pause
 before the return and the drawing can shape the development's dynamics. A

@@ -7,10 +7,57 @@
 
 namespace risco {
 
+double playbackBeatToSeconds(const SongPlayback& playback, double beat) noexcept {
+    const double baseBpm = std::clamp(std::isfinite(playback.baseBpm) ? playback.baseBpm : 120.0, 40.0, 240.0);
+    if (!std::isfinite(beat)) return 0.0;
+    if (beat <= 0.0) return beat * 60.0 / baseBpm;
+    double seconds = 0.0, lastBeat = 0.0, bpm = baseBpm;
+    const int count = std::clamp(playback.tempoChangeCount, 0, int(playback.tempoChanges.size()));
+    for (int i = 0; i < count; ++i) {
+        const auto& change = playback.tempoChanges[static_cast<size_t>(i)];
+        if (change.startBeat == 0) {
+            bpm = std::clamp(std::isfinite(change.bpm) ? change.bpm : bpm, 40.0, 240.0);
+            continue;
+        }
+        if (change.startBeat < 0 || change.startBeat <= lastBeat) continue;
+        if (change.startBeat >= beat) break;
+        seconds += (change.startBeat - lastBeat) * 60.0 / bpm;
+        lastBeat = change.startBeat;
+        bpm = std::clamp(std::isfinite(change.bpm) ? change.bpm : bpm, 40.0, 240.0);
+    }
+    return seconds + (beat - lastBeat) * 60.0 / bpm;
+}
+
+double playbackSecondsToBeat(const SongPlayback& playback, double seconds) noexcept {
+    const double baseBpm = std::clamp(std::isfinite(playback.baseBpm) ? playback.baseBpm : 120.0, 40.0, 240.0);
+    if (!std::isfinite(seconds)) return 0.0;
+    if (seconds <= 0.0) return seconds * baseBpm / 60.0;
+    double elapsed = 0.0, lastBeat = 0.0, bpm = baseBpm;
+    const int count = std::clamp(playback.tempoChangeCount, 0, int(playback.tempoChanges.size()));
+    for (int i = 0; i < count; ++i) {
+        const auto& change = playback.tempoChanges[static_cast<size_t>(i)];
+        if (change.startBeat == 0) {
+            bpm = std::clamp(std::isfinite(change.bpm) ? change.bpm : bpm, 40.0, 240.0);
+            continue;
+        }
+        if (change.startBeat < 0 || change.startBeat <= lastBeat) continue;
+        const double segmentSeconds = (change.startBeat - lastBeat) * 60.0 / bpm;
+        if (seconds < elapsed + segmentSeconds)
+            return lastBeat + (seconds - elapsed) * bpm / 60.0;
+        elapsed += segmentSeconds;
+        lastBeat = change.startBeat;
+        bpm = std::clamp(std::isfinite(change.bpm) ? change.bpm : bpm, 40.0, 240.0);
+    }
+    return lastBeat + (seconds - elapsed) * bpm / 60.0;
+}
+
 SongPlayback prepareSongPlayback(const Song& song) {
     SongPlayback playback;
     playback.bitDepth = song.bitDepth == 16 ? 16 : 8;
     playback.timbreMode = std::clamp(song.timbreMode, 0, 6);
+    playback.baseBpm = std::clamp(std::isfinite(song.bpm) ? song.bpm : 120.0, 40.0, 240.0);
+    playback.tempoChanges = song.tempoChanges;
+    playback.tempoChangeCount = std::clamp(song.tempoChangeCount, 0, int(song.tempoChanges.size()));
     playback.ayNoisePeriod = std::clamp(song.ayNoisePeriod, 1, 31);
     playback.ayEnvelopeMode = std::clamp(song.ayEnvelopeMode, 0, 4);
     playback.ayEnvelopeRamp = std::clamp(std::isfinite(song.ayEnvelopeRamp) ? song.ayEnvelopeRamp : 0.5f, 0.125f, 2.0f);
@@ -42,6 +89,8 @@ SongPlayback prepareSongPlayback(const Song& song) {
         target.cellId = placement.cellId;
         target.gridIndex = i;
         target.stem = placement.stem;
+        target.startBeat = placement.startBeat;
+        target.sourceStartBeat = placement.sourceStartBeat;
         target.bytebeatFormula = cell->bytebeatFormula && !cell->formulaEventPhrase;
         target.sourceStart = placement.sourceStartBeat * 60.0 / std::clamp(song.bpm, 40.0, 240.0);
         if (cell->bytebeatFormula && cell->formulaEventPhrase) {
@@ -78,9 +127,12 @@ SongPlayback prepareSongPlayback(const Song& song) {
         target.start = placementStartSeconds(song, placement);
         target.repeats = placement.repeats;
         if (target.duration <= 0.0 || !std::isfinite(target.duration)) continue;
+        target.durationBeats = target.duration * playback.baseBpm / 60.0;
         target.playLength = placement.lengthBeats > 0
             ? placementLengthSeconds(song, placement)
             : target.duration * placement.repeats;
+        target.playLengthBeats = placement.lengthBeats > 0
+            ? placement.lengthBeats : target.durationBeats * placement.repeats;
         playback.end = std::max(playback.end, target.start + target.playLength);
         ++playback.count;
     }
@@ -101,16 +153,21 @@ SongPlayback prepareSongPlayback(const Song& song) {
             const auto& other = playback.placements[static_cast<size_t>(p)];
             if (other.stem != stem || begin >= other.start + other.playLength || end <= other.start) continue;
             if (other.bytebeatFormula) return true; // No inferred silence in arbitrary formulas.
-            const double from = std::max(begin, other.start) - other.start + other.sourceStart;
-            const double to = std::min(end, other.start + other.playLength) - other.start + other.sourceStart;
+            const double from = std::max(playbackSecondsToBeat(playback, begin), other.startBeat) -
+                                other.startBeat + other.sourceStartBeat;
+            const double to = std::min(playbackSecondsToBeat(playback, end),
+                                       other.startBeat + other.playLengthBeats) -
+                              other.startBeat + other.sourceStartBeat;
             for (int n = 0; n < other.cell.count; ++n) {
                 if (!gapCheck()) return true;
                 const auto& note = other.cell.notes[static_cast<size_t>(n)];
                 if (note.gain <= 0 || note.frequency <= 0 || note.duration <= 0) continue;
-                const double cycle = std::floor((from - note.start) / other.duration);
-                const double attack = note.start + cycle * other.duration;
-                if ((from < attack + note.duration && to > attack) ||
-                    (from < attack + other.duration + note.duration && to > attack + other.duration)) return true;
+                const double noteStartBeat = note.start * playback.baseBpm / 60.0;
+                const double noteLengthBeat = note.duration * playback.baseBpm / 60.0;
+                const double cycle = std::floor((from - noteStartBeat) / other.durationBeats);
+                const double attack = noteStartBeat + cycle * other.durationBeats;
+                if ((from < attack + noteLengthBeat && to > attack) ||
+                    (from < attack + other.durationBeats + noteLengthBeat && to > attack + other.durationBeats)) return true;
             }
         }
         for (int r = 0; r < playback.responseCount; ++r) {
@@ -119,8 +176,11 @@ SongPlayback prepareSongPlayback(const Song& song) {
             for (int n = 0; n < previous.cell.count; ++n) {
                 if (!gapCheck()) return true;
                 const auto& note = previous.cell.notes[static_cast<size_t>(n)];
-                const double attack = previous.start + note.start;
-                if (note.gain > 0 && begin < attack + note.duration && end > attack) return true;
+                const double attackBeat = previous.startBeat + note.start * playback.baseBpm / 60.0;
+                const double beginBeat = playbackSecondsToBeat(playback, begin);
+                const double endBeat = playbackSecondsToBeat(playback, end);
+                if (note.gain > 0 && beginBeat < attackBeat + note.duration * playback.baseBpm / 60.0 &&
+                    endBeat > attackBeat) return true;
             }
         }
         return false;
@@ -175,8 +235,10 @@ SongPlayback prepareSongPlayback(const Song& song) {
                 // Keep the answer inside this placement's audible extent.
                 if (answerStart + answerLength > target.playLength + 1.0e-9) break;
                 if (song.responsePolicy > 0 && song.responsePolicy < 7) {
-                    const double begin = target.start + answerStart;
-                    const double end = begin + answerLength;
+                    const double begin = playbackBeatToSeconds(playback,
+                        target.startBeat + answerStart * playback.baseBpm / 60.0);
+                    const double end = playbackBeatToSeconds(playback,
+                        target.startBeat + (answerStart + answerLength) * playback.baseBpm / 60.0);
                     bool occupied = false;
                     for (int g = 0; g < count; ++g) {
                         const auto& other = song.grid[static_cast<size_t>(g)];
@@ -280,8 +342,12 @@ SongPlayback prepareSongPlayback(const Song& song) {
                     if (sectionIntent == 3) answer.gain *= 1.08f;
                     else if (sectionIntent == 4) answer.gain *= 0.88f;
                     if (!std::isfinite(answer.frequency) || answer.duration <= 0.0) continue;
-                    if (song.responsePolicy == 7 && noteOccupied(target.start + answerStart + answer.start,
-                        target.start + answerStart + answer.start + answer.duration, response.stem)) {
+                    const double answerStartBeat = target.startBeat +
+                        (answerStart + answer.start) * playback.baseBpm / 60.0;
+                    if (song.responsePolicy == 7 && noteOccupied(
+                        playbackBeatToSeconds(playback, answerStartBeat),
+                        playbackBeatToSeconds(playback, answerStartBeat + answer.duration * playback.baseBpm / 60.0),
+                        response.stem)) {
                         ++playback.responseNotesRejected;
                         continue;
                     }
@@ -311,7 +377,8 @@ SongPlayback prepareSongPlayback(const Song& song) {
                         }
                     }
                     response.cell.end = answerLength;
-                    response.start = target.start + answerStart;
+                    response.startBeat = target.startBeat + answerStart * playback.baseBpm / 60.0;
+                    response.start = playbackBeatToSeconds(playback, response.startBeat);
                     response.sourceSection = nativeSections ? sourceBar : -1;
                     break; // One answer per placement, from its first active section.
                 }
@@ -336,7 +403,10 @@ SongPlayback prepareSongPlayback(const Song& song) {
             const auto& reference = playback.placements[static_cast<size_t>(p)];
             if (reference.bytebeatFormula || reference.stem == excludedStem || reference.duration <= 0 ||
                 time < reference.start || time >= reference.start + reference.playLength) continue;
-            const double local = std::fmod(time - reference.start + reference.sourceStart, reference.duration);
+            const double localBeat = playbackSecondsToBeat(playback, time) - reference.startBeat +
+                                     reference.sourceStartBeat;
+            if (localBeat < 0.0 || reference.durationBeats <= 0.0) continue;
+            const double local = std::fmod(localBeat, reference.durationBeats) * 60.0 / playback.baseBpm;
             std::array<double, 64> sounding{};
             int count = 0;
             for (int n = 0; n < std::clamp(reference.cell.count, 0, int(reference.cell.notes.size())); ++n) {
@@ -371,7 +441,8 @@ SongPlayback prepareSongPlayback(const Song& song) {
         for (int n = 0; n < response.cell.count; ++n) {
             auto& note = response.cell.notes[static_cast<size_t>(n)];
             if (song.responsePolicy == 6 && note.start != lastAttack) continue;
-            const double time = response.start + note.start;
+            const double time = playbackBeatToSeconds(playback,
+                response.startBeat + note.start * playback.baseBpm / 60.0);
             if (song.responsePolicy >= 4 && time != lastTime) {
                 context = contextAt(time, response.stem); lastTime = time;
                 if (response.harmonicReferenceId == 0) response.harmonicReferenceId = context.id;
@@ -438,20 +509,22 @@ float songStemSampleAt(const SongPlayback& playback, double seconds, int stem, W
     if (!std::isfinite(seconds) || seconds < 0.0 || seconds >= playback.end) return 0.0f;
     if (stem < 0 || stem >= Song::stemCount) return 0.0f;
     double sum = songStemDirectFormulaSampleAt(playback, seconds, stem, continuousSeconds);
+    const double absoluteBeat = playbackSecondsToBeat(playback, seconds);
     const int count = std::clamp(playback.count, 0, int(playback.placements.size()));
     for (int i = 0; i < count; ++i) {
         const auto& placement = playback.placements[static_cast<size_t>(i)];
         if (placement.stem != stem || placement.bytebeatFormula) continue;
-        const double local = seconds - placement.start;
-        if (local < 0.0 || local >= placement.playLength) continue;
-        const double withinCell = std::fmod(local + placement.sourceStart, placement.duration);
+        const double localBeat = absoluteBeat - placement.startBeat;
+        if (localBeat < 0.0 || localBeat >= placement.playLengthBeats || placement.durationBeats <= 0.0) continue;
+        const double sourceBeat = localBeat + placement.sourceStartBeat;
+        const double withinCell = std::fmod(sourceBeat, placement.durationBeats) * 60.0 / playback.baseBpm;
         sum += sampleAt(placement.cell, withinCell, mode, customProgram, playback.bitDepth, ayNoisePeriod > 0 ? ayNoisePeriod : playback.ayNoisePeriod,
             ayEnvelopeMode >= 0 ? ayEnvelopeMode : playback.ayEnvelopeMode, ayEnvelopeRamp > 0 ? ayEnvelopeRamp : playback.ayEnvelopeRamp);
     }
     const int responseCount = std::clamp(playback.responseCount, 0, int(playback.responses.size()));
     for (int i = 0; i < responseCount; ++i) {
         const auto& response = playback.responses[static_cast<size_t>(i)];
-        const double local = seconds - response.start;
+        const double local = (absoluteBeat - response.startBeat) * 60.0 / playback.baseBpm;
         if (response.stem == stem && local >= 0.0 && local < response.cell.end)
             sum += sampleAt(response.cell, local, mode, customProgram, playback.bitDepth, ayNoisePeriod > 0 ? ayNoisePeriod : playback.ayNoisePeriod,
                 ayEnvelopeMode >= 0 ? ayEnvelopeMode : playback.ayEnvelopeMode, ayEnvelopeRamp > 0 ? ayEnvelopeRamp : playback.ayEnvelopeRamp);

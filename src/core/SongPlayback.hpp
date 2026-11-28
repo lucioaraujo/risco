@@ -17,9 +17,13 @@ struct PlaybackPlacement {
     int gridIndex = -1;
     int stem = 0;
     double start = 0.0;
+    double startBeat = 0.0;
     double duration = 0.0;
+    double durationBeats = 0.0;
     double playLength = 0.0;
+    double playLengthBeats = 0.0;
     double sourceStart = 0.0;
+    double sourceStartBeat = 0.0;
     double formulaTimeOffset = 0.0; // Pré-escuta pode iniciar em outro trecho sem alterar t global da grade.
     int repeats = 1;
 };
@@ -27,6 +31,7 @@ struct PlaybackPlacement {
 struct PlaybackResponse {
     Sequence cell;
     double start = 0.0;
+    double startBeat = 0.0;
     int stem = 1;
     int sourceSection = -1; // V6 section index; -1 uses legacy song-bar windows.
     std::uint32_t harmonicReferenceId = 0; // Explicit sounding harmony at the response entrance.
@@ -47,6 +52,9 @@ struct SongPlayback {
     double end = 0.0;
     int bitDepth = 8;
     int timbreMode = 0;
+    double baseBpm = 120.0;
+    std::array<TempoChange, Song::tempoChangeCapacity> tempoChanges{};
+    int tempoChangeCount = 0;
     int ayNoisePeriod = 16;
     int ayEnvelopeMode = 0;
     float ayEnvelopeRamp = 0.5f;
@@ -63,5 +71,7 @@ float songStemSampleAt(const SongPlayback& playback, double seconds, int stem, W
                        int ayEnvelopeMode = -1, float ayEnvelopeRamp = -1) noexcept;
 float songStemDirectFormulaSampleAt(const SongPlayback& playback, double seconds, int stem,
                                     double continuousSeconds = -1.0) noexcept;
+double playbackBeatToSeconds(const SongPlayback& playback, double beat) noexcept;
+double playbackSecondsToBeat(const SongPlayback& playback, double seconds) noexcept;
 
 }

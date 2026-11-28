@@ -25,10 +25,11 @@ struct SeedTrackPartEdit {
     unsigned channels = 0; // 0 keeps the generated set.
     SeedTrackPartDynamics dynamics = SeedTrackPartDynamics::automatic;
     bool repeatFirst = false;
+    int tempoOffset = 0; // Relative to the seed-derived BPM for this part; 0 keeps automatic.
 
     bool automatic() const noexcept {
         return blocks == 0 && channels == 0 &&
-               dynamics == SeedTrackPartDynamics::automatic && !repeatFirst;
+               dynamics == SeedTrackPartDynamics::automatic && !repeatFirst && tempoOffset == 0;
     }
 };
 
@@ -63,7 +64,7 @@ struct SeedTrackOptions {
     int motifStem = -1;
     int motifReturnStem = -1; // Use motifStem when a separate return voice is absent.
     std::array<SeedTrackPartEdit, seedTrackPartCount> partEdits{};
-    int generatorVersion = 1; // V1 legacy, V2 motif development, V3 seed grammar, V4 motif return, V5 harmonic arc, V6 AY/YM palette, V7 album harmony.
+    int generatorVersion = 1; // V1 legacy through V7 album harmony; V8 adds per-part tempo.
     SeedTrackMotifReturn motifReturn = SeedTrackMotifReturn::automatic;
     int harmonicHomeScale = -1; // V7 album-wide tonal anchor; -1 derives it from the track seed.
     int harmonicTonic = -1;
@@ -95,6 +96,7 @@ struct SeedTrackPart {
     bool repeatFirst = false;
     int sourceFirstBlock = 0;
     SeedTrackPartDynamics dynamics = SeedTrackPartDynamics::automatic;
+    double bpm = 120.0;
 };
 
 SeedTrackCue seedTrackTextCue(std::string_view text) noexcept;
@@ -104,6 +106,8 @@ bool validSeedTrackMotif(const SeedTrackMotif& motif) noexcept;
 int alternateMotifStem(std::uint64_t seed, int openingStem) noexcept;
 std::array<SeedTrackPart, seedTrackPartCount> seedTrackParts(
     std::uint64_t seed, const SeedTrackOptions& options) noexcept;
+double seedTrackPartDefaultBpm(std::uint64_t seed, const SeedTrackOptions& options,
+                               std::size_t partIndex, double baseBpm) noexcept;
 // Restores the generated-track recipe from its saved project provenance.
 // Returns false for hand-edited, legacy, incomplete or inconsistent projects.
 bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& options);

@@ -551,10 +551,10 @@ private:
             };
             text += "\n\n" + utf8(compositionSeedTips[language]);
             static const char* seedTrackTips[4] = {
-                "FAIXA COMPLETA POR SEED — Em Salvar → Gerar faixa completa por seed, informe uma seed. Revise andamento, duração e os canais melodia, harmonia, baixo, ritmo e textura; escolha um novo arquivo .risco. Quando houver comparação A/B, salvar grava ambas as propostas como versões nomeadas no projeto; use a árvore de versões para alternar.",
-                "FULL TRACK FROM SEED — In Save → Gerar faixa completa por seed, enter a seed. Review tempo, duration and the melody, harmony, bass, rhythm and texture channels; choose a new .risco file. When an A/B comparison is available, Save stores both proposals as named project versions; use the version tree to switch between them.",
-                "MORCEAU COMPLET PAR SEED — Dans Salvar → Gerar faixa completa par seed, saisissez une seed. Vérifiez le tempo, la durée et les canaux mélodie, harmonie, basse, rythme et texture ; choisissez un nouveau fichier .risco. Lorsqu’une comparaison A/B existe, l’enregistrement conserve les deux propositions comme versions nommées du projet ; utilisez l’arbre des versions pour passer de l’une à l’autre.",
-                "PIEZA COMPLETA POR SEED — En Salvar → Gerar faixa completa por seed, introduzca una seed. Revise el tempo, la duración y los canales de melodía, armonía, bajo, ritmo y textura; elija un archivo .risco nuevo. Cuando haya comparación A/B, Guardar conserva ambas propuestas como versiones con nombre del proyecto; use el árbol de versiones para alternar."
+                "FAIXA COMPLETA POR SEED — Em Salvar → Gerar faixa completa por seed, informe uma seed. Revise andamento, duração e os canais melodia, harmonia, baixo, ritmo e textura; escolha um novo arquivo .risco. Em Por partes, a seed desenha um BPM para cada seção. Em Editar partes, use BPM 0 para manter essa escolha ou fixe um valor entre 40 e 240. O controle BPM desloca o contorno inteiro. Quando houver comparação A/B, salvar grava ambas as propostas como versões nomeadas no projeto; use a árvore de versões para alternar.",
+                "FULL TRACK FROM SEED — In Save → Gerar faixa completa por seed, enter a seed. Review tempo, duration and the melody, harmony, bass, rhythm and texture channels; choose a new .risco file. By parts, the seed creates a BPM for each section. In Edit parts, use BPM 0 to keep it or set a value from 40 to 240. The BPM control shifts the whole contour. When an A/B comparison is available, Save stores both proposals as named project versions; use the version tree to switch between them.",
+                "MORCEAU COMPLET PAR SEED — Dans Salvar → Gerar faixa completa par seed, saisissez une seed. Vérifiez le tempo, la durée et les canaux mélodie, harmonie, basse, rythme et texture ; choisissez un nouveau fichier .risco. En mode Par sections, la seed choisit un BPM pour chaque section. Dans Modifier les sections, BPM 0 conserve ce choix ; une valeur de 40 à 240 le fixe. Le contrôle BPM décale tout le contour. Lorsqu’une comparaison A/B existe, l’enregistrement conserve les deux propositions comme versions nommées du projet ; utilisez l’arbre des versions pour passer de l’une à l’autre.",
+                "PIEZA COMPLETA POR SEED — En Salvar → Gerar faixa completa por seed, introduzca una seed. Revise el tempo, la duración y los canales de melodía, armonía, bajo, ritmo y textura; elija un archivo .risco nuevo. En Por partes, la seed crea un BPM para cada sección. En Editar partes, use BPM 0 para mantenerlo o fije un valor entre 40 y 240. El control BPM desplaza el contorno completo. Cuando haya comparación A/B, Guardar conserva ambas propuestas como versiones con nombre del proyecto; use el árbol de versiones para alternar."
             };
             text += "\n\n" + utf8(seedTrackTips[language]);
             static const char* trackCellKindTips[4] = {
@@ -1189,7 +1189,13 @@ public:
         bpmSlider.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xffe0f6ff));
         bpmSlider.setTooltip(utf8("BPM de semínima, inclusive em 6/8. Exemplo: 120 aqui equivale a 80 semínimas pontuadas por minuto em 6/8."));
         bpmSlider.onValueChange = [this] {
-            song.bpm = bpmSlider.getValue();
+            const double nextBpm = bpmSlider.getValue();
+            const double tempoDelta = nextBpm - song.bpm;
+            for (int i = 0; i < song.tempoChangeCount; ++i) {
+                auto& change = song.tempoChanges[static_cast<std::size_t>(i)];
+                change.bpm = std::clamp(change.bpm + tempoDelta, 40.0, 240.0);
+            }
+            song.bpm = nextBpm;
             renderingBpm.store(song.bpm, std::memory_order_release);
             if (loopRangeEndBeat > loopRangeStartBeat) publishLoopRange();
             if (autoPhraseButton.getToggleState())
@@ -5250,7 +5256,7 @@ private:
                                       playing.load(std::memory_order_acquire);
         if (showingSongClock) {
             const double seconds = std::max(0.0, playheadSeconds.load(std::memory_order_relaxed));
-            const double beatPosition = seconds * song.bpm / 60.0;
+            const double beatPosition = risco::songSecondsToBeat(song, seconds);
             const int bar = int(beatPosition / song.beatsPerBar) + 1;
             const int beat = int(std::fmod(beatPosition, song.beatsPerBar)) + 1;
             const int minutes = int(seconds / 60.0);
@@ -5400,7 +5406,8 @@ private:
         }
         if (!previewingCell && !seedTrackPreview && playing.load(std::memory_order_acquire) &&
             activeSong.load(std::memory_order_acquire) != nullptr) {
-            const float beat = float(playheadSeconds.load(std::memory_order_relaxed) * song.bpm / 60.0);
+            const float beat = float(risco::songSecondsToBeat(song,
+                playheadSeconds.load(std::memory_order_relaxed)));
             const float x = left + (beat - float(viewStart)) * scale;
             if (x >= left && x <= left + width) {
                 g.setColour(juce::Colour(0xffffc65c));
@@ -5417,7 +5424,7 @@ private:
     }
     enum class GridDragMode { none, move, trimLeft, trimRight };
     int placementBeats(const risco::Placement& placement) const {
-        return int(std::lround(risco::placementLengthSeconds(song, placement) * song.bpm / 60.0));
+        return risco::placementLengthBeats(song, placement);
     }
     int gridTotalBeats() const {
         int total = song.beatsPerBar * 8;
@@ -5456,9 +5463,8 @@ private:
         gridScrollBeat = gridViewStart();
     }
     void publishLoopRange() {
-        const double secondsPerBeat = 60.0 / std::clamp(song.bpm, 40.0, 240.0);
-        loopRangeStartSeconds.store(loopRangeStartBeat * secondsPerBeat, std::memory_order_release);
-        loopRangeEndSeconds.store(loopRangeEndBeat * secondsPerBeat, std::memory_order_release);
+        loopRangeStartSeconds.store(risco::songBeatToSeconds(song, loopRangeStartBeat), std::memory_order_release);
+        loopRangeEndSeconds.store(risco::songBeatToSeconds(song, loopRangeEndBeat), std::memory_order_release);
     }
     int beatAtGridX(int x) const {
         const float scale = gridTimelineWidth() / float(gridViewSpan());
@@ -6939,7 +6945,7 @@ private:
                     }
                 }
                 risco::SeedTrackOptions options;
-                options.generatorVersion = 6;
+                options.generatorVersion = 8;
                 options.form = formChoice->getSelectedId() == 2
                     ? risco::SeedTrackForm::collage : risco::SeedTrackForm::arc;
                 options.arrangeByParts = arrangementChoice->getSelectedId() == 1;
@@ -7045,19 +7051,22 @@ private:
         seedTrackPartDialog = std::make_unique<juce::AlertWindow>(
             uiText("Editar uma parte", "Edit a part", "Modifier une section", "Editar una sección"),
             (notice.isEmpty() ? juce::String() : notice + "\n") +
-            uiText("Escolha a parte, marque os canais e ajuste a duração em múltiplos de 4 compassos.",
-                   "Choose a part, select its channels and set the length in multiples of 4 bars.",
-                   "Choisissez une section, cochez ses pistes et réglez la durée par multiples de 4 mesures.",
-                   "Elija una sección, marque los canales y ajuste la duración en múltiplos de 4 compases."),
+            uiText("Escolha a parte, canais, duração e BPM. Use 0 para manter a escolha da seed.",
+                   "Choose the part, channels, length and BPM. Enter 0 to keep the seed choice.",
+                   "Choisissez la section, les pistes, la durée et le BPM. Saisissez 0 pour garder le choix de la seed.",
+                   "Elija la parte, los canales, la duración y el BPM. Use 0 para mantener la elección de la seed."),
             juce::MessageBoxIconType::NoIcon, this);
         auto& dialog = *seedTrackPartDialog;
         dialog.addComboBox("part", seedTrackPartLabels(), uiText("Parte:", "Part:", "Section :", "Sección:"));
         dialog.addTextEditor("bars", {}, uiText("Compassos:", "Bars:", "Mesures :", "Compases:"));
+        dialog.addTextEditor("tempo", {}, uiText("BPM (0 = seed):", "BPM (0 = seed):", "BPM (0 = seed) :", "BPM (0 = seed):"));
         dialog.addComboBox("gain", seedTrackPartDynamicsLabels(), uiText("Dinâmica:", "Dynamics:", "Dynamique :", "Dinámica:"));
         auto* partChoice = dialog.getComboBoxComponent("part");
         auto* barsEditor = dialog.getTextEditor("bars");
+        auto* tempoEditor = dialog.getTextEditor("tempo");
         auto* gainChoice = dialog.getComboBoxComponent("gain");
         barsEditor->setInputRestrictions(2, "0123456789");
+        tempoEditor->setInputRestrictions(3, "0123456789");
         auto controls = std::make_shared<SeedTrackPartControls>(seedTrackChannelLabels(),
             uiText("Repetir o primeiro bloco de quatro compassos", "Repeat the first four-bar block",
                    "Répéter le premier bloc de quatre mesures", "Repetir el primer bloque de cuatro compases"));
@@ -7065,10 +7074,11 @@ private:
         for (std::size_t i = 0; i < parts.size(); ++i)
             partChoice->setItemEnabled(static_cast<int>(i) + 1, parts[i].endBlock > parts[i].firstBlock);
         partChoice->setSelectedId(initialPart, juce::dontSendNotification);
-        partChoice->onChange = [partChoice, barsEditor, gainChoice, controls, parts, edits = take.options.partEdits] {
+        partChoice->onChange = [partChoice, barsEditor, tempoEditor, gainChoice, controls, parts, edits = take.options.partEdits] {
             const auto index = static_cast<std::size_t>(std::max(1, partChoice->getSelectedId()) - 1);
             const auto& part = parts[index];
             barsEditor->setText(juce::String((part.endBlock - part.firstBlock) * 4), false);
+            tempoEditor->setText(juce::String(int(std::lround(part.bpm))), false);
             gainChoice->setSelectedId(static_cast<int>(edits[index].dynamics) + 1, juce::dontSendNotification);
             controls->setPart(part);
         };
@@ -7086,6 +7096,7 @@ private:
                 auto& dialog = *safeThis->seedTrackPartDialog;
                 const int id = dialog.getComboBoxComponent("part")->getSelectedId();
                 const auto bars = dialog.getTextEditorContents("bars").trim().getIntValue();
+                const auto tempo = dialog.getTextEditorContents("tempo").trim().getIntValue();
                 const int gainId = dialog.getComboBoxComponent("gain")->getSelectedId();
                 safeThis->seedTrackPartDialog.reset();
                 if (choice == 0 || id < 1 || id > int(parts.size())) {
@@ -7099,18 +7110,26 @@ private:
                 auto& edit = revised.partEdits[index];
                 if (choice == 2) {
                     edit = {};
-                } else if (bars < 4 || bars > risco::seedTrackMaxBars || bars % 4 != 0 || controls->mask() == 0) {
+                } else if (bars < 4 || bars > risco::seedTrackMaxBars || bars % 4 != 0 || controls->mask() == 0 ||
+                           (tempo != 0 && (tempo < 40 || tempo > 240))) {
                     safeThis->openSeedTrackPartEditor(choices, take, std::move(alternate), id,
-                        safeThis->uiText("Marque pelo menos um canal e use um múltiplo de 4 compassos.",
-                            "Select at least one channel and use a multiple of 4 bars.",
-                            "Cochez au moins une piste et utilisez un multiple de 4 mesures.",
-                            "Marque al menos un canal y use un múltiplo de 4 compases."));
+                        safeThis->uiText("Marque um canal, use múltiplos de 4 compassos e BPM 0 ou entre 40 e 240.",
+                            "Select a channel, use multiples of 4 bars and set BPM to 0 or 40–240.",
+                            "Cochez une piste, utilisez des multiples de 4 mesures et réglez le BPM sur 0 ou 40–240.",
+                            "Marque un canal, use múltiplos de 4 compases y ajuste BPM a 0 o entre 40 y 240."));
                     return;
                 } else {
                     if (bars != (part.endBlock - part.firstBlock) * 4) edit.blocks = bars / 4;
                     if (controls->mask() != part.channels) edit.channels = controls->mask();
                     edit.dynamics = static_cast<risco::SeedTrackPartDynamics>(std::clamp(gainId - 1, 0, 4));
                     edit.repeatFirst = controls->repeats();
+                    if (tempo == 0) {
+                        edit.tempoOffset = 0;
+                    } else {
+                        const double defaultBpm = risco::seedTrackPartDefaultBpm(
+                            seed, take.options, index, take.song->bpm);
+                        edit.tempoOffset = tempo - int(std::lround(defaultBpm));
+                    }
                 }
                 const int totalBars = risco::seedTrackParts(seed, revised).back().endBlock * 4;
                 if (totalBars < risco::seedTrackMinBars || totalBars > risco::seedTrackMaxBars) {
@@ -7123,7 +7142,8 @@ private:
                 }
                 const auto& before = take.options.partEdits[index];
                 if (edit.blocks == before.blocks && edit.channels == before.channels &&
-                    edit.dynamics == before.dynamics && edit.repeatFirst == before.repeatFirst) {
+                    edit.dynamics == before.dynamics && edit.repeatFirst == before.repeatFirst &&
+                    edit.tempoOffset == before.tempoOffset) {
                     safeThis->reviewSeedTrack(take, choices, std::move(alternate));
                     return;
                 }
@@ -7213,6 +7233,8 @@ private:
                 arrangement += names[static_cast<int>(part.name)] + " " +
                     juce::String(part.firstBlock * 4 + 1) + utf8("–") + juce::String(part.endBlock * 4) +
                     utf8(" · ") + active.joinIntoString(", ");
+                if (options.generatorVersion >= 8)
+                    arrangement += utf8(" · ") + juce::String(part.bpm, 0) + " BPM";
                 if (part.repeatFirst)
                     arrangement += uiText(" · repetição", " · repeat", " · répétition", " · repetición");
                 const auto gain = options.partEdits[static_cast<std::size_t>(part.name)].dynamics;
@@ -8789,8 +8811,8 @@ private:
             activeSong.load(std::memory_order_acquire) != nullptr) {
             const double span = double(gridViewSpan());
             const double start = gridViewStart();
-            const double beat = std::max(0.0,
-                playheadSeconds.load(std::memory_order_relaxed) * song.bpm / 60.0);
+            const double beat = std::max(0.0, risco::songSecondsToBeat(song,
+                playheadSeconds.load(std::memory_order_relaxed)));
             double target = start;
             if (beat < start + span * 0.20)
                 target = beat - span * 0.30;

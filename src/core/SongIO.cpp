@@ -51,6 +51,17 @@ bool validCellKind(const Cell& cell) noexcept {
     }
     return false;
 }
+bool validTempoMap(const Song& song) noexcept {
+    if (song.tempoChangeCount < 0 || song.tempoChangeCount > int(song.tempoChanges.size())) return false;
+    int previousBeat = -1;
+    for (int i = 0; i < song.tempoChangeCount; ++i) {
+        const auto& change = song.tempoChanges[static_cast<size_t>(i)];
+        if (change.startBeat <= previousBeat || change.startBeat > 4096 ||
+            !std::isfinite(change.bpm) || change.bpm < 40.0 || change.bpm > 240.0) return false;
+        previousBeat = change.startBeat;
+    }
+    return true;
+}
 bool validFormulaEvents(const Cell& cell) {
     if (!validPhraseMeters(cell.phraseMeters)) return false;
     if (cell.formulaPulsesPerBar != 0 && cell.formulaPulsesPerBar != 2 && cell.formulaPulsesPerBar != 3 && cell.formulaPulsesPerBar != 5 && cell.formulaPulsesPerBar != 7) return false;
@@ -123,7 +134,7 @@ bool saveSong(std::ostream& out, const Song& song,
           (song.compositionSeedLocks & ~compositionSeedKnownLocks) == 0
         : song.compositionSeed == 0 && song.compositionSeedAlgorithm == 0 &&
           song.compositionSeedLocks == 0 && song.compositionSeedLevel == 0;
-    if (!validSeedRecipe || !std::isfinite(song.bpm) || song.bpm < 40.0 || song.bpm > 240.0 ||
+    if (!validSeedRecipe || !validTempoMap(song) || !std::isfinite(song.bpm) || song.bpm < 40.0 || song.bpm > 240.0 ||
         song.beatsPerBar < 2 || song.beatsPerBar > 7 ||
         (song.compoundSixEight && song.beatsPerBar != 3) ||
         (song.bitDepth != 8 && song.bitDepth != 16) ||
@@ -246,15 +257,21 @@ bool saveSong(std::ostream& out, const Song& song,
                         return true;
             return false;
         });
-    const bool version78 = std::any_of(song.bank.begin(), song.bank.begin() + song.cellCount,
+    const bool version79 = song.tempoChangeCount > 0 || std::any_of(versions.begin(), versions.end(),
+        [](const NamedSongVersionRecord& version) {
+            return version.serializedSong.rfind("RISCO_SONG_V79\n", 0) == 0;
+        });
+    const bool version78 = version79 || std::any_of(song.bank.begin(), song.bank.begin() + song.cellCount,
         [](const Cell& cell) { return cell.kind == CellKind::fullTrackEvents; }) ||
         std::any_of(versions.begin(), versions.end(), [](const NamedSongVersionRecord& version) {
-            return version.serializedSong.rfind("RISCO_SONG_V78\n", 0) == 0;
+            return version.serializedSong.rfind("RISCO_SONG_V78\n", 0) == 0 ||
+                   version.serializedSong.rfind("RISCO_SONG_V79\n", 0) == 0;
         });
     const bool version77 = version78 || hasStrokePressure || std::any_of(versions.begin(), versions.end(),
         [](const NamedSongVersionRecord& version) {
             return version.serializedSong.rfind("RISCO_SONG_V77\n", 0) == 0 ||
-                   version.serializedSong.rfind("RISCO_SONG_V78\n", 0) == 0;
+                   version.serializedSong.rfind("RISCO_SONG_V78\n", 0) == 0 ||
+                   version.serializedSong.rfind("RISCO_SONG_V79\n", 0) == 0;
         });
     const bool version76 = version77 || song.compositionSeedRecipeEnabled;
     const bool version75 = version76 || !versions.empty();
@@ -269,7 +286,7 @@ bool saveSong(std::ostream& out, const Song& song,
         return version.serializedSong.rfind("RISCO_SONG_V73\n",0) == 0;
     });
     if (song.preferredTakeId != 0 && !findCell(song,song.preferredTakeId)) return false;
-    out << (version78 ? "RISCO_SONG_V78\n" : version77 ? "RISCO_SONG_V77\n" : version76 ? "RISCO_SONG_V76\n" : version75 ? "RISCO_SONG_V75\n" : version74 ? "RISCO_SONG_V74\n" : version73 ? "RISCO_SONG_V73\n" : "RISCO_SONG_V71\n")
+    out << (version79 ? "RISCO_SONG_V79\n" : version78 ? "RISCO_SONG_V78\n" : version77 ? "RISCO_SONG_V77\n" : version76 ? "RISCO_SONG_V76\n" : version75 ? "RISCO_SONG_V75\n" : version74 ? "RISCO_SONG_V74\n" : version73 ? "RISCO_SONG_V73\n" : "RISCO_SONG_V71\n")
         << std::setprecision(9)
         << song.bpm << ' ' << song.beatsPerBar << ' ' << song.bitDepth << ' '
         << song.timbreMode << ' ' << song.shapeMode << ' ' << song.shapeDrive << ' '
@@ -418,6 +435,13 @@ bool saveSong(std::ostream& out, const Song& song,
             out << '\n';
         }
     }
+    if (version79) {
+        out << "TEMPO_MAP " << song.tempoChangeCount << '\n';
+        for (int i = 0; i < song.tempoChangeCount; ++i) {
+            const auto& change = song.tempoChanges[static_cast<size_t>(i)];
+            out << "TEMPO " << change.startBeat << ' ' << change.bpm << '\n';
+        }
+    }
     out << "STEM_EXTRAS 2\n";
     for (int s = 3; s < Song::stemCount; ++s) {
         const auto index = static_cast<size_t>(s);
@@ -453,7 +477,8 @@ static bool loadSongImpl(std::istream& in, Song& destination,
                          bool allowVersions) {
     std::string record;
     if (!line(in, record)) return false;
-    const bool version78 = record == "RISCO_SONG_V78";
+    const bool version79 = record == "RISCO_SONG_V79";
+    const bool version78 = record == "RISCO_SONG_V78" || version79;
     const bool version77 = record == "RISCO_SONG_V77" || version78;
     const bool version76 = record == "RISCO_SONG_V76" || version77;
     const bool version75 = record == "RISCO_SONG_V75" || version76;
@@ -526,7 +551,7 @@ static bool loadSongImpl(std::istream& in, Song& destination,
     if (record != "RISCO_SONG_V1" && record != "RISCO_SONG_V2" &&
         record != "RISCO_SONG_V3" && record != "RISCO_SONG_V4" &&
         record != "RISCO_SONG_V5" && record != "RISCO_SONG_V6" &&
-        record != "RISCO_SONG_V7" && record != "RISCO_SONG_V8" && !version9 && !version18 && !version20 && !version22 && !version72 && !version76) return false;
+        record != "RISCO_SONG_V7" && record != "RISCO_SONG_V8" && !version9 && !version18 && !version20 && !version22 && !version72 && !version76 && !version79) return false;
     constexpr int stemSlots = 3;
     const bool version2 = record == "RISCO_SONG_V2" || record == "RISCO_SONG_V3" ||
                           record == "RISCO_SONG_V4" || record == "RISCO_SONG_V5" ||
@@ -1115,6 +1140,22 @@ static bool loadSongImpl(std::istream& in, Song& destination,
             versions.push_back(std::move(version));
         }
         if (activeVersion >= count) return false;
+    }
+    if (version79) {
+        if (!line(in, record)) return false;
+        int count = 0;
+        std::istringstream parser(record);
+        if (!(parser >> tag >> count) || !complete(parser) || tag != "TEMPO_MAP" ||
+            count < 0 || count > int(next.tempoChanges.size())) return false;
+        next.tempoChangeCount = count;
+        for (int i = 0; i < count; ++i) {
+            if (!line(in, record)) return false;
+            std::istringstream tempoLine(record);
+            auto& change = next.tempoChanges[static_cast<size_t>(i)];
+            if (!(tempoLine >> tag >> change.startBeat >> change.bpm) || !complete(tempoLine) || tag != "TEMPO")
+                return false;
+        }
+        if (!validTempoMap(next)) return false;
     }
     if (line(in, record)) {
         std::istringstream header(record);

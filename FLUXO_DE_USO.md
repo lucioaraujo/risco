@@ -91,7 +91,10 @@ flowchart TD
   Com **Por partes**, use **Editar partes** para marcar as pistas, mudar a
   duração, repetir o primeiro bloco e escolher a dinâmica: estável, crescente,
   decrescente ou **Arco** (cresce até o centro e recua no fim). A proposta antes
-  da edição fica disponível no A/B.
+  da edição fica disponível no A/B. Na faixa V8, a revisão também mostra o
+  BPM de cada seção. Em Editar partes, `0` mantém o valor gerado pela seed; um
+  valor de 40 a 240 BPM fixa a seção. O controle BPM global desloca o contorno
+  inteiro e mantém as diferenças entre seções.
   Depois de salvar e abrir uma faixa gerada em **Por partes**, use
   **Salvar → Reeditar partes da faixa salva**. O Risco recupera seed e receita
   da proveniência do projeto; **Aplicar** cria outra proposta e mantém a faixa

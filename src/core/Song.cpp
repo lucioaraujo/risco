@@ -280,13 +280,66 @@ bool updateCell(Song& song, std::uint32_t id, const Inscription& source) {
     return false;
 }
 
-double placementStartSeconds(const Song& song, const Placement& placement) noexcept {
-    const double bpm = std::clamp(std::isfinite(song.bpm) ? song.bpm : 120.0, 40.0, 240.0);
-    return std::clamp(placement.startBeat, 0, 4096) * 60.0 / bpm;
+double songTempoAtBeat(const Song& song, double beat) noexcept {
+    double bpm = std::clamp(std::isfinite(song.bpm) ? song.bpm : 120.0, 40.0, 240.0);
+    const int count = std::clamp(song.tempoChangeCount, 0, int(song.tempoChanges.size()));
+    for (int i = 0; i < count; ++i) {
+        const auto& change = song.tempoChanges[static_cast<size_t>(i)];
+        if (change.startBeat > beat) break;
+        if (std::isfinite(change.bpm)) bpm = std::clamp(change.bpm, 40.0, 240.0);
+    }
+    return bpm;
 }
 
-double placementLengthSeconds(const Song& song, const Placement& placement) noexcept {
-    const double bpm = std::clamp(std::isfinite(song.bpm) ? song.bpm : 120.0, 40.0, 240.0);
+double songBeatToSeconds(const Song& song, double beat) noexcept {
+    if (!std::isfinite(beat)) return 0.0;
+    const double baseBpm = std::clamp(std::isfinite(song.bpm) ? song.bpm : 120.0, 40.0, 240.0);
+    if (beat <= 0.0) return beat * 60.0 / baseBpm;
+    double seconds = 0.0, lastBeat = 0.0, bpm = baseBpm;
+    const int count = std::clamp(song.tempoChangeCount, 0, int(song.tempoChanges.size()));
+    for (int i = 0; i < count; ++i) {
+        const auto& change = song.tempoChanges[static_cast<size_t>(i)];
+        if (change.startBeat == 0) {
+            bpm = std::clamp(std::isfinite(change.bpm) ? change.bpm : bpm, 40.0, 240.0);
+            continue;
+        }
+        if (change.startBeat < 0 || change.startBeat <= lastBeat) continue;
+        if (change.startBeat >= beat) break;
+        seconds += (change.startBeat - lastBeat) * 60.0 / bpm;
+        lastBeat = change.startBeat;
+        bpm = std::clamp(std::isfinite(change.bpm) ? change.bpm : bpm, 40.0, 240.0);
+    }
+    return seconds + (beat - lastBeat) * 60.0 / bpm;
+}
+
+double songSecondsToBeat(const Song& song, double seconds) noexcept {
+    if (!std::isfinite(seconds)) return 0.0;
+    const double baseBpm = std::clamp(std::isfinite(song.bpm) ? song.bpm : 120.0, 40.0, 240.0);
+    if (seconds <= 0.0) return seconds * baseBpm / 60.0;
+    double elapsed = 0.0, lastBeat = 0.0, bpm = baseBpm;
+    const int count = std::clamp(song.tempoChangeCount, 0, int(song.tempoChanges.size()));
+    for (int i = 0; i < count; ++i) {
+        const auto& change = song.tempoChanges[static_cast<size_t>(i)];
+        if (change.startBeat == 0) {
+            bpm = std::clamp(std::isfinite(change.bpm) ? change.bpm : bpm, 40.0, 240.0);
+            continue;
+        }
+        if (change.startBeat < 0 || change.startBeat <= lastBeat) continue;
+        const double segmentSeconds = (change.startBeat - lastBeat) * 60.0 / bpm;
+        if (seconds < elapsed + segmentSeconds)
+            return lastBeat + (seconds - elapsed) * bpm / 60.0;
+        elapsed += segmentSeconds;
+        lastBeat = change.startBeat;
+        bpm = std::clamp(std::isfinite(change.bpm) ? change.bpm : bpm, 40.0, 240.0);
+    }
+    return lastBeat + (seconds - elapsed) * bpm / 60.0;
+}
+
+double placementStartSeconds(const Song& song, const Placement& placement) noexcept {
+    return songBeatToSeconds(song, std::clamp(placement.startBeat, 0, 4096));
+}
+
+int placementLengthBeats(const Song& song, const Placement& placement) noexcept {
     const int beats = std::clamp(song.beatsPerBar, 2, 7);
     int span = placement.span == CellSpan::beat ? 1 :
                      placement.span == CellSpan::bar ? beats :
@@ -296,9 +349,14 @@ double placementLengthSeconds(const Song& song, const Placement& placement) noex
         span = 0;
         for (int weight : phraseSectionWeights(cell->phraseMeters, cell->phraseSectionBars, beats)) span += weight;
     }
-    const int length = placement.lengthBeats > 0 ? std::clamp(placement.lengthBeats, 1, 4096)
-                                                  : std::clamp(placement.repeats, 1, 8) * span;
-    return length * 60.0 / bpm;
+    return placement.lengthBeats > 0 ? std::clamp(placement.lengthBeats, 1, 4096)
+                                      : std::clamp(placement.repeats, 1, 8) * span;
+}
+
+double placementLengthSeconds(const Song& song, const Placement& placement) noexcept {
+    const double startBeat = std::clamp(placement.startBeat, 0, 4096);
+    return songBeatToSeconds(song, startBeat + placementLengthBeats(song, placement)) -
+           songBeatToSeconds(song, startBeat);
 }
 
 bool placeCell(Song& song, Placement placement) noexcept {
@@ -332,7 +390,7 @@ PlacementSuggestion suggestPlacement(const Song& song, std::uint32_t cellId,
     std::array<CellAudioProfile, Song::bankCapacity> profiles{};
     for (int i = 0; i < song.cellCount; ++i)
         profiles[static_cast<size_t>(i)] = describeCellAudio(song.bank[static_cast<size_t>(i)], song.bpm, beats);
-    const int length = int(std::lround(placementLengthSeconds(song, {cellId, 0, span, repeats}) * song.bpm / 60.0));
+    const int length = placementLengthBeats(song, {cellId, 0, span, repeats});
     const int anchor = ((fromBeat + beats - 1) / beats) * beats;
     struct ScoredPlacement {
         int score = 0;
@@ -361,7 +419,7 @@ PlacementSuggestion suggestPlacement(const Song& song, std::uint32_t cellId,
             for (int i = 0; i < song.placementCount; ++i) {
                 const auto& placed = song.grid[static_cast<size_t>(i)];
                 const auto* placedCell = findCell(song, placed.cellId);
-                const int placedLength = int(std::lround(placementLengthSeconds(song, placed) * song.bpm / 60.0));
+                const int placedLength = placementLengthBeats(song, placed);
                 const int end = placed.startBeat + placedLength;
                 if (sourceCell->role != CellRole::free && placedCell != nullptr &&
                     placedCell->role != CellRole::free && placed.stem == stem &&
