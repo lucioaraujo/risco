@@ -6538,6 +6538,11 @@ private:
             uiText("AY · ruído", "AY · noise", "AY · bruit", "AY · ruido"),
             "AY-3-8910",
             "YM2149"};
+        const juce::StringArray shapes{
+            uiText("desligado", "off", "désactivé", "apagado"),
+            "tanh",
+            uiText("cúbica", "cubic", "cubique", "cúbica"),
+            uiText("dobra", "fold", "repli", "pliegue")};
         const juce::StringArray motifVoices{
             uiText("melodia", "melody", "mélodie", "melodía"),
             uiText("baixo", "bass", "basse", "bajo"),
@@ -6573,7 +6578,9 @@ private:
                 summary += utf8(" · ") + utf8(risco::pitchClassName(color.tonic)) + " " +
                     juce::String::fromUTF8(risco::formulaScaleName(color.scale)) + " · " + meter +
                     " · " + juce::String(color.bitDepth) + " bit · " +
-                    timbres[std::clamp(color.timbreMode, 0, 6)];
+                    timbres[std::clamp(color.timbreMode, 0, 6)] + " · shape " +
+                    shapes[std::clamp(color.shapeMode, 0, 3)] + " · drive " +
+                    juce::String(color.shapeDrive, 2);
             }
             if (plan.form != risco::SeedTrackForm::original)
                 summary += juce::String(" · ") + pulses[static_cast<int>(plan.pulse)] +
@@ -7148,6 +7155,11 @@ private:
             uiText("AY · ruído", "AY · noise", "AY · bruit", "AY · ruido"),
             "AY-3-8910",
             "YM2149"};
+        const juce::StringArray shapes{
+            uiText("desligado", "off", "désactivé", "apagado"),
+            "tanh",
+            uiText("cúbica", "cubic", "cubique", "cúbica"),
+            uiText("dobra", "fold", "repli", "pliegue")};
         if (options.motifStem >= 0) {
             const auto& returnPart = parts[static_cast<std::size_t>(risco::SeedTrackPartName::returnSection)];
             const auto motifVoice = [&channels](int stem, unsigned active) -> juce::String {
@@ -7234,7 +7246,8 @@ private:
                     (color.compoundSixEight ? juce::String("6/8") : juce::String(color.beatsPerBar) + "/4") +
                     " · " + juce::String(color.bitDepth) + " bit · " +
                     uiText("timbre ", "timbre ", "timbre ", "timbre ") +
-                    timbres[std::clamp(candidate->timbreMode, 0, 6)] + " · shape " + juce::String(candidate->shapeMode) +
+                    timbres[std::clamp(candidate->timbreMode, 0, 6)] + " · shape " +
+                    shapes[std::clamp(candidate->shapeMode, 0, 3)] +
                     " · drive " + juce::String(candidate->shapeDrive, 2) + "\n"
                 : juce::String()) +
             uiText("Células: ", "Cells: ", "Cellules : ", "Células: ") + juce::String(candidate->cellCount) +

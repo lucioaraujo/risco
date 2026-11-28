@@ -80,9 +80,10 @@ per track with a comma-separated sequence starting at track 1: `O` for
 Original, `R` for Related, `C` for Contrasting, and `-` to use the album-wide
 profile for that track. For example, `C,R,-,O` overrides the first four
 tracks; later tracks use the album-wide profile. The plan review lists each
-track's effective profile, form, BPM and duration. V3 also lists each track's
-tonic, scale, meter and bit depth. For non-original profiles, it lists the
-generated pulse, palette and surprise level before files are created.
+track's effective profile, form, BPM and duration. V3+ also lists each track's
+tonic, scale, meter, bit depth, timbre, shape and drive. For non-original
+profiles, it lists the generated pulse, palette and surprise level before files
+are created.
 
 The `album.risco-manifest` records the plan and project/render checkpoints.
 Manifest V10 records V6's per-track generation choices; V9 records V5, V8
