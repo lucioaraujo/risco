@@ -35,6 +35,7 @@
 #include <cstdlib>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <sstream>
@@ -930,6 +931,11 @@ public:
     };
 
     MainComponent() {
+        auto& launchRandom = juce::Random::getSystemRandom();
+        const auto launchHigh = static_cast<std::uint32_t>(launchRandom.nextInt());
+        const auto launchLow = static_cast<std::uint32_t>(launchRandom.nextInt());
+        startupSeed = (static_cast<std::uint64_t>(launchHigh) << 32u) | launchLow;
+        if (startupSeed == 0) startupSeed = 1;
         marqueeScrollStartMillis = juce::Time::getMillisecondCounter();
         const auto savedLibraryCatalog = readProjectLibraryCatalog(libraryCatalogFile());
         librarySourcePaths = savedLibraryCatalog.sources;
@@ -955,7 +961,9 @@ public:
         formulaInput.setInputRestrictions(128);
         formulaInput.setTextToShowWhenEmpty(utf8("Bytebeat em t ou f: Floatbeat"), juce::Colours::grey);
         formulaInput.setTooltip(utf8("Bytebeat: t é contador de amostras e a aritmética é inteira. Floatbeat: comece com f:, t em segundos, decimais e sin/cos/abs/tanh; exemplo f:sin(t*1382.3)*.4. Compilar verifica a gramática. Exemplos no menu Fórmula → notas."));
-        formulaInput.setText("t + (t >> 4)", juce::dontSendNotification);
+        formulaInput.setText(juce::String::fromUTF8(
+            risco::formulaFromSeedV3(startupSeed, unsigned(startupSeed % 3u)).c_str()),
+            juce::dontSendNotification);
         addAndMakeVisible(formulaGridStatus);
         formulaGridStatus.setColour(juce::Label::backgroundColourId, juce::Colour(0xff14283a));
         formulaGridStatus.setColour(juce::Label::textColourId, juce::Colour(0xffdce9f1));
@@ -1671,9 +1679,12 @@ public:
         seedSource.addItem("Glitch: wrap", 6);
         seedSource.setSelectedId(1);
         seedInput.setInputRestrictions(20, "0123456789");
-        seedInput.setText(juce::String(100000000 + juce::Random::getSystemRandom().nextInt(900000000)),
-                          juce::dontSendNotification);
-        seedInput.setTooltip(utf8("Um seed de origem. Texto/Desenho usam seus dados; Bytebeat e Frases derivam variações em contadores separados."));
+        seedInput.setText(juce::String(startupSeed), juce::dontSendNotification);
+        seedInput.setTooltip(uiText(
+            "A seed da sessão escolhe fórmula inicial, tom/escala, bits, andamento, compasso, shape e timbre. Tudo segue editável; Texto/Desenho também alimentam o material.",
+            "The session seed chooses the opening formula, key/scale, bit depth, tempo, meter, shape and timbre. Everything stays editable; Text/Drawing can also supply source material.",
+            "La seed de session choisit la formule initiale, la tonalité/gamme, les bits, le tempo, la mesure, le shape et le timbre. Tout reste modifiable ; Texte/Dessin peut aussi fournir la matière.",
+            "La seed de sesión elige la fórmula inicial, tonalidad/escala, bits, tempo, compás, shape y timbre. Todo sigue editable; Texto/Dibujo también puede aportar el material."));
         seedInput.onTextChange = [this] {
             if (!manualGlitchMode) return;
             const auto text = seedInput.getText().toStdString();
@@ -2867,6 +2878,7 @@ public:
         refreshRepository();
         updateInterfaceLanguage();
         refreshFormulaGridStatus();
+        applyStartupSeedPreset();
         setSize(1280, 900);
         // The packaged GUI can also be inspected in a container with no
         // audio device; CI uses this to validate window startup independently
@@ -2877,6 +2889,41 @@ public:
             status.setText(utf8("Há uma cópia automática anterior. Abra Abrir para recuperar ou descartar; ela será preservada até sua escolha."),
                            juce::dontSendNotification);
         startTimerHz(30);
+    }
+
+    static std::uint64_t seedField(std::uint64_t seed, std::uint64_t field) noexcept {
+        auto value = seed ^ (0x9e3779b97f4a7c15ULL * (field + 1u));
+        value = (value ^ (value >> 30u)) * 0xbf58476d1ce4e5b9ULL;
+        value = (value ^ (value >> 27u)) * 0x94d049bb133111ebULL;
+        return value ^ (value >> 31u);
+    }
+
+    void applyStartupSeedPreset() {
+        // The opening seed gives the session a varied but bounded musical
+        // starting point. Controls remain ordinary editable controls afterward.
+        constexpr int scaleIds[] = {1, 2, 3, 4, 7, 8, 9, 10};
+        constexpr int meters[] = {2, 3, 4, 5, 6, 7, 8}; // 8 is 6/8.
+        const auto tonic = int(seedField(startupSeed, 1) % 12u) + 1;
+        const auto scale = scaleIds[seedField(startupSeed, 2) % std::size(scaleIds)];
+        song.bitDepth = (seedField(startupSeed, 3) & 1u) == 0 ? 8 : 16;
+        song.bpm = 76.0 + double(seedField(startupSeed, 4) % 65u);
+        const int meter = meters[seedField(startupSeed, 5) % std::size(meters)];
+        song.compoundSixEight = meter == 8;
+        song.beatsPerBar = song.compoundSixEight ? 3 : meter;
+        song.shapeMode = int(seedField(startupSeed, 6) % 4u);
+        song.timbreMode = int(seedField(startupSeed, 7) % 2u);
+
+        formulaTonicSelect.setSelectedId(tonic, juce::dontSendNotification);
+        formulaScaleSelect.setSelectedId(scale, juce::dontSendNotification);
+        bitDepthSelect.setSelectedId(song.bitDepth, juce::dontSendNotification);
+        bpmSlider.setValue(song.bpm, juce::dontSendNotification);
+        meterSelect.setSelectedId(meter, juce::dontSendNotification);
+        shapeSelect.setSelectedId(song.shapeMode + 1, juce::dontSendNotification);
+        timbreSelect.setSelectedId(song.timbreMode + 1, juce::dontSendNotification);
+        renderingBpm.store(song.bpm, std::memory_order_release);
+        renderingBits.store(song.bitDepth, std::memory_order_release);
+        renderingShape.store(song.shapeMode, std::memory_order_release);
+        renderingTimbre.store(song.timbreMode, std::memory_order_release);
     }
 
     ~MainComponent() override {
@@ -6247,7 +6294,7 @@ private:
             utf8("Gera uma proposta numa cópia. A composição atual será guardada como versão antes de aplicar."),
             juce::MessageBoxIconType::NoIcon);
         compositionSeedDialog->addTextEditor("seed", song.compositionSeedRecipeEnabled
-            ? juce::String(song.compositionSeed) : juce::String("20261123"), utf8("Seed inteira (0–2⁶⁴−1):"));
+            ? juce::String(song.compositionSeed) : juce::String(startupSeed), utf8("Seed inteira (0–2⁶⁴−1):"));
         if (auto* editor = compositionSeedDialog->getTextEditor("seed"))
             editor->setInputRestrictions(20, "0123456789");
         juce::StringArray levels;
@@ -6317,6 +6364,7 @@ private:
     void openAlbumDialog() {
         if ((albumJob && albumJob->isThreadRunning()) ||
             (albumRenderJob && albumRenderJob->isThreadRunning())) return;
+        const auto albumSeed = freshSeedTrackSeed(0);
         albumDialog = std::make_unique<juce::AlertWindow>(
             uiText("Planejar álbum generativo", "Plan generative album", "Planifier un album génératif", "Planificar álbum generativo"),
             uiText("Deriva faixas completas e independentes. Nesta etapa, os projetos .risco e o manifesto serão criados; WAVs serão uma etapa posterior.",
@@ -6348,26 +6396,20 @@ private:
         const int selectedSource = seedSource.getSelectedId();
         sourceChoice->setSelectedId(selectedSource >= 2 && selectedSource <= 3 &&
             sourceChoice->isItemEnabled(selectedSource) ? selectedSource : 1, juce::dontSendNotification);
-        albumDialog->addTextEditor("seed", "20261123", uiText("Seed-mãe (1–2⁶⁴−1):", "Root seed (1–2⁶⁴−1):", "Seed mère (1–2⁶⁴−1) :", "Seed madre (1–2⁶⁴−1):"));
+        albumDialog->addTextEditor("seed", juce::String(albumSeed), uiText("Seed-mãe (1–2⁶⁴−1):", "Root seed (1–2⁶⁴−1):", "Seed mère (1–2⁶⁴−1) :", "Seed madre (1–2⁶⁴−1):"));
         auto* seedEditor = albumDialog->getTextEditor("seed");
         seedEditor->setInputRestrictions(20, "0123456789");
-        sourceChoice->onChange = [sourceChoice, seedEditor, sources, previous = 1,
-                                   values = std::array<juce::String, 3>{"20261123", {}, {}}]() mutable {
-            values[static_cast<std::size_t>(previous - 1)] = seedEditor->getText();
-            previous = std::clamp(sourceChoice->getSelectedId(), 1, 3);
-            const auto index = static_cast<std::size_t>(previous - 1);
-            const auto suggestion = juce::String(sources[index].fingerprint);
-            seedEditor->setText(values[index].isEmpty() && previous > 1 ? suggestion : values[index], false);
-        };
-        sourceChoice->onChange();
         juce::StringArray countChoices;
         for (int count = 2; count <= risco::AlbumPlan::maxTracks; ++count)
             countChoices.add(juce::String(count));
         albumDialog->addComboBox("count", countChoices, uiText("Número de faixas:", "Number of tracks:", "Nombre de morceaux :", "Número de piezas:"));
-        albumDialog->getComboBoxComponent("count")->setSelectedId(7, juce::dontSendNotification);
-        albumDialog->addTextEditor("bpm", "110", uiText("BPM central (40–240):", "Center BPM (40–240):", "BPM central (40–240) :", "BPM central (40–240):"));
+        albumDialog->getComboBoxComponent("count")->setSelectedId(
+            3 + int(seedField(albumSeed, 1) % 6u), juce::dontSendNotification);
+        const auto centerBpm = 84 + int(seedField(albumSeed, 2) % 53u);
+        const auto tempoSpread = 10 + int(seedField(albumSeed, 3) % 27u);
+        albumDialog->addTextEditor("bpm", juce::String(centerBpm), uiText("BPM central (40–240):", "Center BPM (40–240):", "BPM central (40–240) :", "BPM central (40–240):"));
         albumDialog->getTextEditor("bpm")->setInputRestrictions(6, "0123456789.");
-        albumDialog->addTextEditor("spread", "20", uiText("Amplitude do contorno (0–40 BPM):", "Tempo contour range (0–40 BPM):", "Amplitude du contour (0–40 BPM) :", "Amplitud del contorno (0–40 BPM):"));
+        albumDialog->addTextEditor("spread", juce::String(tempoSpread), uiText("Amplitude do contorno (0–40 BPM):", "Tempo contour range (0–40 BPM):", "Amplitude du contour (0–40 BPM) :", "Amplitud del contorno (0–40 BPM):"));
         albumDialog->getTextEditor("spread")->setInputRestrictions(5, "0123456789.");
         juce::StringArray contours;
         contours.add(uiText("Equilibrado", "Balanced", "Équilibré", "Equilibrado"));
@@ -6375,18 +6417,21 @@ private:
         contours.add(uiText("Ascendente", "Rising", "Ascendant", "Ascendente"));
         contours.add(uiText("Arco", "Arc", "Arc", "Arco"));
         albumDialog->addComboBox("contour", contours, uiText("Contorno de andamento:", "Tempo contour:", "Contour de tempo :", "Contorno de tempo:"));
-        albumDialog->getComboBoxComponent("contour")->setSelectedId(4, juce::dontSendNotification);
+        albumDialog->getComboBoxComponent("contour")->setSelectedId(
+            1 + int(seedField(albumSeed, 4) % 4u), juce::dontSendNotification);
         albumDialog->addComboBox("profile", {
             uiText("Original · retomar V1", "Original · resume V1", "Original · reprendre V1", "Original · retomar V1"),
             uiText("Parentesco · paletas recorrentes", "Related · recurring palettes", "Parenté · palettes récurrentes", "Afinidad · paletas recurrentes"),
             uiText("Contraste · alterna formas, ritmos e timbres", "Contrasting · varies form, rhythm and timbre", "Contraste · alterne formes, rythmes et timbres", "Contraste · alterna formas, ritmos y timbres")},
             uiText("Percurso musical:", "Musical profile:", "Parcours musical :", "Recorrido musical:"));
-        albumDialog->getComboBoxComponent("profile")->setSelectedId(3, juce::dontSendNotification);
+        albumDialog->getComboBoxComponent("profile")->setSelectedId(
+            2 + int(seedField(albumSeed, 5) % 2u), juce::dontSendNotification);
         albumDialog->addComboBox("arrangement", {
             uiText("Por partes", "By parts", "Par sections", "Por secciones"),
             uiText("Contínuo", "Continuous", "Continu", "Continuo")},
             uiText("Arranjo:", "Arrangement:", "Arrangement :", "Arreglo:"));
-        albumDialog->getComboBoxComponent("arrangement")->setSelectedId(1, juce::dontSendNotification);
+        albumDialog->getComboBoxComponent("arrangement")->setSelectedId(
+            1 + int(seedField(albumSeed, 6) % 2u), juce::dontSendNotification);
         albumDialog->addTextEditor("trackProfiles", "", uiText(
             "Perfis por faixa · O original, R parentesco, C contraste, - perfil geral",
             "Per-track profiles · O original, R related, C contrasting, - album default",
@@ -6732,7 +6777,7 @@ private:
                    "Génère un morceau modifiable à cinq pistes. Avec Texte ou Dessin comme source, le morceau présente et reprend un motif de l’inscription. Écoutez la proposition avant de sauvegarder.",
                    "Genera una pieza editable en cinco canales. Con Texto o Dibujo como origen, la pieza presenta y retoma un motivo de la inscripción. Escucha la propuesta antes de guardar."),
             juce::MessageBoxIconType::NoIcon);
-        auto defaultSeed = static_cast<std::uint64_t>(juce::Time::getCurrentTime().toMilliseconds());
+        std::uint64_t materialSeed = 0;
         auto seedLabel = uiText("Seed sugerida:", "Suggested seed:", "Seed suggérée :", "Seed sugerida:");
         const auto source = seedSource.getSelectedId();
         auto material = risco::SeedTrackMaterial::none;
@@ -6740,18 +6785,19 @@ private:
         risco::SeedTrackMotif motif;
         if (source == 2 && ascii.getText().isNotEmpty()) {
             const auto input = ascii.getText().toStdString();
-            defaultSeed = risco::formulaSeedFromText(input);
+            materialSeed = risco::formulaSeedFromText(input);
             material = risco::SeedTrackMaterial::text;
             cue = risco::seedTrackTextCue(input);
             motif = risco::seedTrackMotif(risco::composeText(input));
             seedLabel = uiText("Origem do texto:", "Text source:", "Source texte :", "Origen del texto:");
         } else if (source == 3 && inscription.count > 0) {
-            defaultSeed = risco::formulaSeedFromDrawing(inscription);
+            materialSeed = risco::formulaSeedFromDrawing(inscription);
             material = risco::SeedTrackMaterial::drawing;
             cue = risco::seedTrackDrawingCue(inscription);
             motif = risco::seedTrackMotif(risco::compose(inscription));
             seedLabel = uiText("Origem do desenho:", "Drawing source:", "Source dessin :", "Origen del dibujo:");
         }
+        const auto defaultSeed = freshSeedTrackSeed(materialSeed);
         seedTrackDialog->addTextEditor("seed", juce::String(std::max(std::uint64_t{1}, defaultSeed)), seedLabel);
         if (auto* editor = seedTrackDialog->getTextEditor("seed"))
             editor->setInputRestrictions(20, "0123456789");
@@ -6759,45 +6805,52 @@ private:
             uiText("Retorno do tema", "Theme return", "Retour du thème", "Retorno del tema"),
             uiText("Colagem e rupturas", "Collage and breaks", "Collage et ruptures", "Collage y rupturas")},
             uiText("Forma:", "Form:", "Forme :", "Forma:"));
-        seedTrackDialog->getComboBoxComponent("form")->setSelectedId(1, juce::dontSendNotification);
+        seedTrackDialog->getComboBoxComponent("form")->setSelectedId(
+            1 + int(seedField(defaultSeed, 10) % 2u), juce::dontSendNotification);
         seedTrackDialog->addComboBox("arrangement", {
             uiText("Por partes", "By parts", "Par sections", "Por secciones"),
             uiText("Contínuo", "Continuous", "Continu", "Continuo")},
             uiText("Arranjo:", "Arrangement:", "Arrangement :", "Arreglo:"));
-        seedTrackDialog->getComboBoxComponent("arrangement")->setSelectedId(1, juce::dontSendNotification);
+        seedTrackDialog->getComboBoxComponent("arrangement")->setSelectedId(
+            1 + int(seedField(defaultSeed, 11) % 2u), juce::dontSendNotification);
         seedTrackDialog->addComboBox("surprise", {
             uiText("Contida", "Restrained", "Contenue", "Contenida"),
             uiText("Média", "Medium", "Moyenne", "Media"),
             uiText("Alta", "High", "Élevée", "Alta")},
             uiText("Surpresa:", "Surprise:", "Surprise :", "Sorpresa:"));
-        seedTrackDialog->getComboBoxComponent("surprise")->setSelectedId(2, juce::dontSendNotification);
+        seedTrackDialog->getComboBoxComponent("surprise")->setSelectedId(
+            1 + int(seedField(defaultSeed, 12) % 3u), juce::dontSendNotification);
         seedTrackDialog->addComboBox("motifReturn", {
             uiText("Automático · pela surpresa", "Automatic · from surprise", "Automatique · selon la surprise", "Automático · según la sorpresa"),
             uiText("Literal", "Literal", "Littéral", "Literal"),
             uiText("Espelho", "Mirror", "Miroir", "Espejo"),
             uiText("Espelho + retrógrado", "Mirror + retrograde", "Miroir + rétrograde", "Espejo + retrógrado")},
             uiText("Retorno do motivo:", "Motif return:", "Retour du motif :", "Retorno del motivo:"));
-        seedTrackDialog->getComboBoxComponent("motifReturn")->setSelectedId(1, juce::dontSendNotification);
+        seedTrackDialog->getComboBoxComponent("motifReturn")->setSelectedId(
+            1 + int(seedField(defaultSeed, 13) % 4u), juce::dontSendNotification);
         seedTrackDialog->getComboBoxComponent("motifReturn")->setEnabled(motif.count > 0);
         seedTrackDialog->addComboBox("duration", {
             uiText("Breve · 32", "Short · 32", "Court · 32", "Breve · 32"),
             uiText("Média · 64", "Medium · 64", "Moyen · 64", "Media · 64"),
             uiText("Longa · 80", "Long · 80", "Long · 80", "Larga · 80")},
             uiText("Duração:", "Length:", "Durée :", "Duración:"));
-        seedTrackDialog->getComboBoxComponent("duration")->setSelectedId(2, juce::dontSendNotification);
+        seedTrackDialog->getComboBoxComponent("duration")->setSelectedId(
+            1 + int(seedField(defaultSeed, 14) % 3u), juce::dontSendNotification);
         seedTrackDialog->addComboBox("pulse", {
             uiText("Reto", "Straight", "Droit", "Recto"),
             uiText("Balanço", "Swing", "Swing", "Swing"),
             uiText("Cortado", "Cut", "Coupé", "Cortado")},
             uiText("Pulso:", "Pulse:", "Pulsation :", "Pulso:"));
-        seedTrackDialog->getComboBoxComponent("pulse")->setSelectedId(1, juce::dontSendNotification);
+        seedTrackDialog->getComboBoxComponent("pulse")->setSelectedId(
+            1 + int(seedField(defaultSeed, 15) % 3u), juce::dontSendNotification);
         seedTrackDialog->addComboBox("palette", {
             uiText("Original", "Original", "Original", "Original"),
             uiText("Ressonante", "Resonant", "Résonante", "Resonante"),
             uiText("Chip", "Chip", "Chip", "Chip"),
             uiText("Grão", "Grain", "Grain", "Grano")},
             uiText("Paleta:", "Palette:", "Palette :", "Paleta:"));
-        seedTrackDialog->getComboBoxComponent("palette")->setSelectedId(1, juce::dontSendNotification);
+        seedTrackDialog->getComboBoxComponent("palette")->setSelectedId(
+            1 + int(seedField(defaultSeed, 16) % 4u), juce::dontSendNotification);
         seedTrackDialog->addButton(uiText("Gerar proposta", "Generate proposal", "Générer une proposition", "Generar propuesta"), 1,
             juce::KeyPress(juce::KeyPress::returnKey));
         seedTrackDialog->addButton(uiText("Nova seed", "New seed", "Nouvelle seed", "Nueva seed"), 2);
@@ -6805,7 +6858,7 @@ private:
             juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<MainComponent> safeThis(this);
         seedTrackDialog->enterModalState(true, juce::ModalCallbackFunction::create(
-            [safeThis, sourceSeed = defaultSeed, material, cue, motif](int choice) {
+            [safeThis, materialSeed, material, cue, motif, defaultSeed](int choice) {
                 if (!safeThis || !safeThis->seedTrackDialog) return;
                 const auto text = safeThis->seedTrackDialog->getTextEditorContents("seed").trim().toStdString();
                 const auto* formChoice = safeThis->seedTrackDialog->getComboBoxComponent("form");
@@ -6815,13 +6868,40 @@ private:
                 const auto* durationChoice = safeThis->seedTrackDialog->getComboBoxComponent("duration");
                 const auto* pulseChoice = safeThis->seedTrackDialog->getComboBoxComponent("pulse");
                 const auto* paletteChoice = safeThis->seedTrackDialog->getComboBoxComponent("palette");
+                if (choice != 1 && choice != 2) {
+                    safeThis->seedTrackDialog.reset();
+                    return;
+                }
+                std::uint64_t seed = 0;
+                if (choice == 2) {
+                    seed = freshSeedTrackSeed(materialSeed);
+                    const auto rerollIfAutomatic = [seed](const juce::ComboBox* box, int original, int field, int choices) {
+                        if (box->getSelectedId() == original)
+                            const_cast<juce::ComboBox*>(box)->setSelectedId(1 + int(seedField(seed, std::uint64_t(field)) %
+                                std::uint64_t(choices)), juce::dontSendNotification);
+                    };
+                    rerollIfAutomatic(formChoice, 1 + int(seedField(defaultSeed, 10) % 2u), 10, 2);
+                    rerollIfAutomatic(arrangementChoice, 1 + int(seedField(defaultSeed, 11) % 2u), 11, 2);
+                    rerollIfAutomatic(surpriseChoice, 1 + int(seedField(defaultSeed, 12) % 3u), 12, 3);
+                    rerollIfAutomatic(motifReturnChoice, 1 + int(seedField(defaultSeed, 13) % 4u), 13, 4);
+                    rerollIfAutomatic(durationChoice, 1 + int(seedField(defaultSeed, 14) % 3u), 14, 3);
+                    rerollIfAutomatic(pulseChoice, 1 + int(seedField(defaultSeed, 15) % 3u), 15, 3);
+                    rerollIfAutomatic(paletteChoice, 1 + int(seedField(defaultSeed, 16) % 4u), 16, 4);
+                } else {
+                    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), seed);
+                    if (text.empty() || parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || seed == 0) {
+                        safeThis->status.setText(safeThis->uiText("Seed inválida; nenhum projeto foi alterado.", "Invalid seed; no project was changed.", "Seed invalide ; aucun projet modifié.", "Seed no válida; no se cambió ningún proyecto."), juce::dontSendNotification);
+                        safeThis->seedTrackDialog.reset();
+                        return;
+                    }
+                }
                 risco::SeedTrackOptions options;
                 options.generatorVersion = 2;
                 options.form = formChoice->getSelectedId() == 2
                     ? risco::SeedTrackForm::collage : risco::SeedTrackForm::arc;
                 options.arrangeByParts = arrangementChoice->getSelectedId() == 1;
                 options.material = material;
-                options.materialSeed = material == risco::SeedTrackMaterial::none ? 0 : sourceSeed;
+                options.materialSeed = material == risco::SeedTrackMaterial::none ? 0 : materialSeed;
                 options.cue = options.arrangeByParts ? cue : risco::SeedTrackCue::none;
                 options.motif = motif;
                 if (motif.count > 0) options.motifStem = material == risco::SeedTrackMaterial::text ? 0 : 4;
@@ -6841,17 +6921,6 @@ private:
                     motifReturnChoice->getText().toLowerCase() + utf8(" · ") +
                     pulseChoice->getText() + utf8(" · ") + paletteChoice->getText();
                 safeThis->seedTrackDialog.reset();
-                if (choice != 1 && choice != 2) return;
-                std::uint64_t seed = 0;
-                if (choice == 2) {
-                    seed = freshSeedTrackSeed(options.materialSeed);
-                } else {
-                    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), seed);
-                    if (text.empty() || parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || seed == 0) {
-                        safeThis->status.setText(safeThis->uiText("Seed inválida; nenhum projeto foi alterado.", "Invalid seed; no project was changed.", "Seed invalide ; aucun projet modifié.", "Seed no válida; no se cambió ningún proyecto."), juce::dontSendNotification);
-                        return;
-                    }
-                }
                 safeThis->showSeedTrackProposal(seed, choices, options, {}, {});
             }), false);
     }
@@ -9044,6 +9113,7 @@ private:
     risco::Inscription inscription;
     std::array<risco::Inscription, 32> drawingUndoHistory{}, drawingRedoHistory{};
     int drawingUndoCount = 0, drawingRedoCount = 0;
+    std::uint64_t startupSeed = 1;
     risco::Song song;
     risco::FormulaLibrary formulaLibrary;
     bool localLibraryWritable = true;

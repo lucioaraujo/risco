@@ -9,6 +9,28 @@ texture, historical AY/YM synthesis, effects,
 project recovery and WAV export. Generated tracks can be reviewed before they
 are saved. Album projects and WAV renders use resumable checkpoints.
 
+## Seed-led variation
+
+Each application launch starts with a fresh 64-bit seed. It generates the
+opening formula and chooses a bounded starting set for tonic, scale, bit depth,
+tempo, meter, waveform shaping and the basic timbre. These values stay visible
+and editable; opening the app does not start playback. The same seed and its
+derived choices are reproducible for that session.
+
+Every full-track proposal starts with a fresh seed, including when text or
+drawing supplies the motif. The inscription fingerprint remains a separate,
+stable source for that motif, so a new seed can make a different arrangement
+without losing the material's identity. Form, surprise, duration, pulse,
+palette and arrangement also receive seed-derived defaults, which can all be
+changed manually before generating.
+
+Each album plan starts with a fresh root seed and seed-derived defaults for
+track count, center tempo, tempo contour, musical profile and arrangement.
+Text/drawing fingerprints remain attached as source material. The reviewed
+plan records its seed and chosen parameters in the manifest, so generating the
+same plan again remains deterministic; editing the seed or parameters makes a
+new plan.
+
 ## Generative albums
 
 The full track and album dialogs offer **By parts** and **Continuous** arrangements.
@@ -28,8 +50,8 @@ be set manually to Literal, Mirror, or Mirror + retrograde independently of
 surprise. Older V1 tracks retain their original behavior.
 
 The album planner creates up to 12 independent `.risco` projects from a
-numeric seed, the current text or the current drawing. A text or drawing
-supplies a suggested seed and a short motif that moves between melody,
+numeric root seed, the current text or the current drawing. A text or drawing
+supplies a stable source fingerprint and a short motif that moves between melody,
 bass and texture across the album. Set an album-wide musical profile, then optionally override it
 per track with a comma-separated sequence starting at track 1: `O` for
 Original, `R` for Related, `C` for Contrasting, and `-` to use the album-wide
