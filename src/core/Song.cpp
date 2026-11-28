@@ -152,6 +152,7 @@ std::uint32_t storeGeneratedCell(Song& song, std::uint64_t seed,
     cell.id = id;
     cell.name = std::move(name);
     cell.inscription = marker;
+    cell.kind = CellKind::generatedPhrase;
     cell.generatedPhrase = true;
     cell.phraseSeed = seed;
     cell.phraseVariation = variation;
@@ -187,6 +188,7 @@ std::uint32_t storeFormulaCell(Song& song, std::string expression, std::string n
     cell.id = id;
     cell.name = std::move(name);
     cell.inscription.ascii = "FML";
+    cell.kind = CellKind::formula;
     cell.bytebeatFormula = true;
     cell.formulaExpression = std::move(expression);
     cell.formulaOrigin = std::move(origin);
@@ -220,6 +222,7 @@ std::uint32_t storeFormulaEventCell(Song& song, std::string expression, std::str
     const auto id = storeFormulaCell(song, std::move(expression), std::move(name), waveform, std::move(origin));
     if (id == 0) return 0;
     auto& cell = song.bank[static_cast<size_t>(song.cellCount - 1)];
+    cell.kind = CellKind::formulaEvents;
     cell.formulaEventPhrase = true;
     cell.formulaScale = scale;
     cell.formulaTonic = static_cast<std::uint8_t>(tonicSemitones);
@@ -243,6 +246,7 @@ bool updateCell(Song& song, std::uint32_t id, const Inscription& source) {
         if (cell.id != id) continue;
         if (cell.revision == std::numeric_limits<std::uint32_t>::max()) return false;
         cell.inscription = source;
+        cell.kind = CellKind::inscription;
         cell.generatedPhrase = false;
         cell.bytebeatFormula = false;
         cell.formulaEventPhrase = false;

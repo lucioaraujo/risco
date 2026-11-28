@@ -35,6 +35,22 @@ bool complete(std::istringstream& parser) {
 bool safeText(const std::string& value, size_t limit) {
     return value.size() <= limit && value.find_first_of("\r\n\0", 0, 3) == std::string::npos;
 }
+bool validCellKind(const Cell& cell) noexcept {
+    switch (cell.kind) {
+        case CellKind::inscription:
+            return !cell.generatedPhrase && !cell.bytebeatFormula && !cell.formulaEventPhrase;
+        case CellKind::generatedPhrase:
+            return cell.generatedPhrase && !cell.bytebeatFormula && !cell.formulaEventPhrase;
+        case CellKind::formula:
+            return !cell.generatedPhrase && cell.bytebeatFormula && !cell.formulaEventPhrase;
+        case CellKind::formulaEvents:
+            return !cell.generatedPhrase && cell.bytebeatFormula && cell.formulaEventPhrase;
+        case CellKind::fullTrackEvents:
+            return !cell.generatedPhrase && cell.bytebeatFormula && cell.formulaEventPhrase &&
+                   cell.formulaOrigin.sourceId.rfind("risco.track.seed.v", 0) == 0;
+    }
+    return false;
+}
 bool validFormulaEvents(const Cell& cell) {
     if (!validPhraseMeters(cell.phraseMeters)) return false;
     if (cell.formulaPulsesPerBar != 0 && cell.formulaPulsesPerBar != 2 && cell.formulaPulsesPerBar != 3 && cell.formulaPulsesPerBar != 5 && cell.formulaPulsesPerBar != 7) return false;
@@ -187,6 +203,7 @@ bool saveSong(std::ostream& out, const Song& song,
                                       !safeText(cell.formulaExpression, 128) ||
                                       cell.formulaExpression.empty())) ||
             (!cell.bytebeatFormula && cell.formulaEventPhrase) ||
+            !validCellKind(cell) ||
             !validFormulaEvents(cell) || !validPhraseSectionBars(cell.phraseSectionBars) ||
             (!cell.bytebeatFormula && (!cell.formulaExpression.empty() ||
                                        !cell.formulaOrigin.author.empty() ||
@@ -229,9 +246,15 @@ bool saveSong(std::ostream& out, const Song& song,
                         return true;
             return false;
         });
-    const bool version77 = hasStrokePressure || std::any_of(versions.begin(), versions.end(),
+    const bool version78 = std::any_of(song.bank.begin(), song.bank.begin() + song.cellCount,
+        [](const Cell& cell) { return cell.kind == CellKind::fullTrackEvents; }) ||
+        std::any_of(versions.begin(), versions.end(), [](const NamedSongVersionRecord& version) {
+            return version.serializedSong.rfind("RISCO_SONG_V78\n", 0) == 0;
+        });
+    const bool version77 = version78 || hasStrokePressure || std::any_of(versions.begin(), versions.end(),
         [](const NamedSongVersionRecord& version) {
-            return version.serializedSong.rfind("RISCO_SONG_V77\n", 0) == 0;
+            return version.serializedSong.rfind("RISCO_SONG_V77\n", 0) == 0 ||
+                   version.serializedSong.rfind("RISCO_SONG_V78\n", 0) == 0;
         });
     const bool version76 = version77 || song.compositionSeedRecipeEnabled;
     const bool version75 = version76 || !versions.empty();
@@ -246,7 +269,7 @@ bool saveSong(std::ostream& out, const Song& song,
         return version.serializedSong.rfind("RISCO_SONG_V73\n",0) == 0;
     });
     if (song.preferredTakeId != 0 && !findCell(song,song.preferredTakeId)) return false;
-    out << (version77 ? "RISCO_SONG_V77\n" : version76 ? "RISCO_SONG_V76\n" : version75 ? "RISCO_SONG_V75\n" : version74 ? "RISCO_SONG_V74\n" : version73 ? "RISCO_SONG_V73\n" : "RISCO_SONG_V71\n")
+    out << (version78 ? "RISCO_SONG_V78\n" : version77 ? "RISCO_SONG_V77\n" : version76 ? "RISCO_SONG_V76\n" : version75 ? "RISCO_SONG_V75\n" : version74 ? "RISCO_SONG_V74\n" : version73 ? "RISCO_SONG_V73\n" : "RISCO_SONG_V71\n")
         << std::setprecision(9)
         << song.bpm << ' ' << song.beatsPerBar << ' ' << song.bitDepth << ' '
         << song.timbreMode << ' ' << song.shapeMode << ' ' << song.shapeDrive << ' '
@@ -347,7 +370,9 @@ bool saveSong(std::ostream& out, const Song& song,
             << ' ' << cell.formulaEvents.count
             << ' ' << cell.formulaEvents.end << ' ' << cell.formulaEvents.repeatPeriod
             << ' ' << cell.formulaEventBpm << ' ' << unsigned(cell.phraseSectionMask)
-            << ' ' << cell.formulaProgression << ' ' << cell.formulaHarmonicBars << ' ' << cell.formulaSwing << '\n';
+            << ' ' << cell.formulaProgression << ' ' << cell.formulaHarmonicBars << ' ' << cell.formulaSwing;
+        if (version78) out << ' ' << static_cast<unsigned>(cell.kind);
+        out << '\n';
         out << "EDIT " << cell.formulaSubdivision << ' ' << int(cell.favorite) << ' ' << cell.inputInterpretation;
         for (const auto root : cell.formulaChordRoots) out << ' ' << root;
         for (const auto& edit : cell.sectionEdits)
@@ -428,7 +453,8 @@ static bool loadSongImpl(std::istream& in, Song& destination,
                          bool allowVersions) {
     std::string record;
     if (!line(in, record)) return false;
-    const bool version77 = record == "RISCO_SONG_V77";
+    const bool version78 = record == "RISCO_SONG_V78";
+    const bool version77 = record == "RISCO_SONG_V77" || version78;
     const bool version76 = record == "RISCO_SONG_V76" || version77;
     const bool version75 = record == "RISCO_SONG_V75" || version76;
     const bool version74 = record == "RISCO_SONG_V74" || version75;
@@ -845,6 +871,7 @@ static bool loadSongImpl(std::istream& in, Song& destination,
         int waveformCount = 0;
         int formula = 0;
         int role = 0;
+        int kind = -1;
         int formulaEvents = 0, scale = 0, tonic = 0, motion = 0, eventCount = 0, sectionMask = 15;
         std::string tag;
         {
@@ -869,6 +896,7 @@ static bool loadSongImpl(std::istream& in, Song& destination,
                 (version25 && !(parser >> sectionMask)) ||
                 (version31 && !(parser >> cell.formulaProgression >> cell.formulaHarmonicBars)) ||
                 (version32 && !(parser >> cell.formulaSwing)) ||
+                (version78 && !(parser >> kind)) ||
                 !std::isfinite(cell.formulaSwing) || cell.formulaSwing < 0 || cell.formulaSwing > 0.5 ||
                 cell.formulaProgression < 0 || cell.formulaProgression > 2 ||
                 cell.formulaHarmonicBars < 1 || cell.formulaHarmonicBars > 2 ||
@@ -887,6 +915,7 @@ static bool loadSongImpl(std::istream& in, Song& destination,
                 waveformCount < 0 || waveformCount > Cell::waveformSize ||
                 formula < 0 || formula > 1 ||
                 formulaEvents < 0 || formulaEvents > 1 ||
+                (version78 && (kind < int(CellKind::inscription) || kind > int(CellKind::fullTrackEvents))) ||
                 scale < int(FormulaScalePreset::major) || scale > maximumScalePreset ||
                 tonic < 0 || tonic > 11 ||
                 motion < int(FormulaScaleMotion::follow) ||
@@ -944,6 +973,10 @@ static bool loadSongImpl(std::istream& in, Song& destination,
         }
         cell.bytebeatFormula = formula == 1;
         cell.formulaEventPhrase = formulaEvents == 1;
+        cell.generatedPhrase = generated == 1;
+        cell.kind = version78 ? static_cast<CellKind>(kind) :
+            cell.formulaEventPhrase ? CellKind::formulaEvents : cell.bytebeatFormula ? CellKind::formula :
+            cell.generatedPhrase ? CellKind::generatedPhrase : CellKind::inscription;
         cell.formulaScale = static_cast<FormulaScalePreset>(scale);
         cell.formulaTonic = static_cast<std::uint8_t>(tonic);
         cell.formulaMotion = static_cast<FormulaScaleMotion>(motion);
@@ -958,7 +991,6 @@ static bool loadSongImpl(std::istream& in, Song& destination,
                 value < -32768 || value > 32767) return false;
             cell.waveform[static_cast<size_t>(p)] = static_cast<std::int16_t>(value);
         }
-        cell.generatedPhrase = generated == 1;
         cell.phraseSectionMask = static_cast<std::uint8_t>(sectionMask);
         cell.inscription.count = strokeCount;
         for (int s = 0; s < strokeCount; ++s) {
@@ -998,7 +1030,8 @@ static bool loadSongImpl(std::istream& in, Song& destination,
                 roleValue > int(VoiceRole::harmony)) return false;
             note.role = static_cast<VoiceRole>(roleValue);
         }
-        if (!validFormulaEvents(cell) || (cell.formulaEventPhrase && !cell.bytebeatFormula)) return false;
+        if (!validCellKind(cell) || !validFormulaEvents(cell) ||
+            (cell.formulaEventPhrase && !cell.bytebeatFormula)) return false;
         if (cell.bytebeatFormula) {
             BytebeatProgram program;
             std::string error;

@@ -21,6 +21,7 @@ struct FormulaOrigin {
 };
 
 enum class CellRole { free, pulse, bass, harmony, melody, texture };
+enum class CellKind : std::uint8_t { inscription, generatedPhrase, formula, formulaEvents, fullTrackEvents };
 
 // The bank owns inscriptions; grid placements refer to stable IDs.
 // All mutations happen outside the audio callback.
@@ -32,6 +33,7 @@ struct Cell {
     std::string name;
     std::string importProvenance; // Bounded chain of source projects/cell IDs, separate from authorship.
     Inscription inscription;
+    CellKind kind = CellKind::inscription;
     bool generatedPhrase = false;
     bool bytebeatFormula = false;
     bool formulaEventPhrase = false;

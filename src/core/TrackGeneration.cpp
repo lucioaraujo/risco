@@ -1091,6 +1091,7 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
             if (cellId == 0) return false;
             auto* cell = const_cast<Cell*>(findCell(candidate, cellId));
             if (cell == nullptr) return false;
+            cell->kind = CellKind::fullTrackEvents;
             cell->role = cellRoles[static_cast<size_t>(roleIndex)];
             const int startBeat = block * candidate.beatsPerBar * 4;
             if (!placeCell(candidate, {cellId, startBeat, CellSpan::fourBars, 1, 0, 0,

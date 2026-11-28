@@ -557,6 +557,13 @@ private:
                 "PIEZA COMPLETA POR SEED — En Salvar → Gerar faixa completa por seed, introduzca una seed. Revise el tempo, la duración y los canales de melodía, armonía, bajo, ritmo y textura; elija un archivo .risco nuevo. Cuando haya comparación A/B, Guardar conserva ambas propuestas como versiones con nombre del proyecto; use el árbol de versiones para alternar."
             };
             text += "\n\n" + utf8(seedTrackTips[language]);
+            static const char* trackCellKindTips[4] = {
+                "Células de eventos da faixa aparecem identificadas como faixa no banco.",
+                "Full-track event cells are labelled track in the bank.",
+                "Les cellules d’événements du morceau complet sont identifiées comme morceau dans la banque.",
+                "Las celdas de eventos de la pieza completa aparecen identificadas como pieza en el banco."
+            };
+            text += " " + utf8(trackCellKindTips[language]);
             static const char* albumTips[4] = {
                 "MODO ÁLBUM — Em Salvar → Gerar projetos de álbum, defina título, seed-mãe, quantidade, BPM central, amplitude e contorno. Opcionalmente, informe perfis por faixa em sequência desde a faixa 1: O (original), R (parentesco), C (contraste), - (perfil geral). No gerador V7, a seed-mãe escolhe a tônica e a escala de casa: a primeira e a última faixa retornam a essa escala; as faixas internas exploram escalas relacionadas. R privilegia escalas com mais notas em comum; C permite um desvio um pouco maior. Revise as escolhas de cada faixa e escolha a pasta-pai; os projetos .risco independentes são criados em sequência com checkpoint atômico em album.risco-manifest. Depois, Salvar → Renderizar WAV do álbum cria WAV PCM24/48 kHz com MASTER e mede LUFS/true peak no manifesto. Para retomar qualquer fila, selecione a mesma pasta. Os trabalhos são sequenciais, canceláveis entre faixas e retomáveis; o render reserva 5 GB além do espaço estimado.",
                 "ALBUM MODE — In Save → Gerar projetos de álbum, set the title, master seed, track count, center BPM, spread and contour. Optionally enter per-track profiles as a sequence starting at track 1: O (original), R (related), C (contrasting), - (album default). In generator V7, the master seed chooses the album tonic and home scale: the opening and closing tracks return to that scale, while middle tracks explore related scales. R favors scales with more notes in common; C allows a slightly wider departure. Review each track's choices and choose a parent folder; independent .risco projects are created sequentially with atomic checkpoints in album.risco-manifest. Then Save → Renderizar WAV do álbum creates PCM24/48 kHz WAVs with MASTER and records LUFS/true peak in the manifest. To resume either queue, select the same folder. Jobs are sequential, cancelable between tracks and resumable; the render reserves 5 GB beyond estimated space.",
@@ -5958,7 +5965,8 @@ private:
             ++shown;
             if (label.isEmpty()) label = utf8("Célula");
             if (cell.favorite) label = "* " + label;
-            if (cell.formulaEventPhrase) label += utf8(" · notas");
+            if (cell.kind == risco::CellKind::fullTrackEvents) label += utf8(" · faixa");
+            else if (cell.formulaEventPhrase) label += utf8(" · notas");
             bankSelect.addItem(label + " #" + juce::String(cell.id), i + 1);
         }
         bankSelect.addSeparator();
@@ -6105,6 +6113,7 @@ private:
             if (source.generatedPhrase && source.phraseSeed == currentPhraseSeed) recipe = source;
         }
         recipe.generatedPhrase = true;
+        recipe.kind = risco::CellKind::generatedPhrase;
         recipe.inscription.ascii = "GEN";
         recipe.name = "Take #" + std::to_string(song.nextCellId) + " · V" + std::to_string(currentPhraseVersion);
         recipe.phraseSeed = currentPhraseSeed;
@@ -9150,7 +9159,9 @@ private:
                 if (seconds < item.start || seconds >= item.start + item.playLength) continue;
                 const auto* cell = risco::findCell(song, item.cellId);
                 juce::String type = item.bytebeatFormula ? utf8("FÓRMULA") : utf8("DESENHO");
-                if (cell != nullptr && !item.bytebeatFormula) {
+                if (cell != nullptr && cell->kind == risco::CellKind::fullTrackEvents)
+                    type = utf8("FAIXA");
+                else if (cell != nullptr && !item.bytebeatFormula) {
                     if (cell->generatedPhrase) type = utf8("GERAÇÃO");
                     else if (!cell->inscription.ascii.empty() && cell->inscription.count > 0)
                         type = utf8("TEXTO + DESENHO");

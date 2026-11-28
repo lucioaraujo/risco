@@ -54,6 +54,10 @@ Album generator V7 adds a shared tonal arc: the album seed chooses its home
 tonic and scale family, the opening and closing tracks use that home scale, and
 middle tracks explore related scales with common notes. Each track still gets
 its own rhythm, arrangement, timbre and seed-led development.
+Full-track event cells have a dedicated persisted kind in `.risco` V78,
+separating generated track events from ordinary formula-event cells. Projects
+V1–V77 remain readable and their cell kinds are inferred from their saved
+payloads.
 
 ## Generative albums
 
