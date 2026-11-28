@@ -63,9 +63,23 @@ struct SeedTrackOptions {
     int motifStem = -1;
     int motifReturnStem = -1; // Use motifStem when a separate return voice is absent.
     std::array<SeedTrackPartEdit, seedTrackPartCount> partEdits{};
-    int generatorVersion = 1; // V1 preserves the original motif; V2 develops it on return.
+    int generatorVersion = 1; // V1 legacy, V2 motif development, V3 expanded seed-led musical grammar.
     SeedTrackMotifReturn motifReturn = SeedTrackMotifReturn::automatic;
 };
+
+struct SeedTrackSeedPreset {
+    int beatsPerBar = 4;
+    bool compoundSixEight = false;
+    int bitDepth = 8;
+    int timbreMode = 0;
+    int shapeMode = 0;
+    float shapeDrive = 1.0f;
+    FormulaScalePreset scale = FormulaScalePreset::major;
+    int tonic = 0;
+};
+
+// Summarizes the stable, seed-derived starting color used by generator V3.
+SeedTrackSeedPreset seedTrackSeedPresetV3(std::uint64_t seed) noexcept;
 
 struct SeedTrackPart {
     SeedTrackPartName name = SeedTrackPartName::opening;

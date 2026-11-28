@@ -3,6 +3,7 @@
 #include "TrackGeneration.hpp"
 
 #include "FormulaSeed.hpp"
+#include "FormulaScaleMachine.hpp"
 #include "SongIO.hpp"
 #include "Sound.hpp"
 
@@ -10,6 +11,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -33,6 +35,12 @@ bool hasPartEdits(const SeedTrackOptions& options) noexcept {
     return std::any_of(options.partEdits.begin(), options.partEdits.end(),
         [](const SeedTrackPartEdit& edit) { return !edit.automatic(); });
 }
+
+struct SeededScale {
+    FormulaScalePreset preset = FormulaScalePreset::major;
+    int tonic = 0;
+};
+SeededScale seededScale(std::uint64_t seed, int section) noexcept;
 
 Sequence voiceMotif(const SeedTrackMotif& motif, const Sequence& accompaniment,
                     int stem, double bpm) noexcept {
@@ -102,7 +110,8 @@ Sequence roleSequence(const Sequence& source, VoiceRole role) noexcept {
 }
 
 Sequence rhythmSequence(const Sequence& source, double bpm, int bars,
-                        std::uint64_t seed, int surprise) noexcept {
+                        std::uint64_t seed, int surprise, int beatsPerBar = 4,
+                        bool compoundSixEight = false, bool expanded = false) noexcept {
     Sequence result;
     result.end = source.end;
     const double beat = 60.0 / bpm;
@@ -113,20 +122,78 @@ Sequence rhythmSequence(const Sequence& source, double bpm, int bars,
             VoiceRole::lead, 0.22f};
     };
     for (int index = 0; index < bars; ++index) {
-        const double barStart = index * beat * 4.0;
-        for (int pulse = 0; pulse < 4; ++pulse) {
-            const bool downbeat = pulse == 0 || (pulse == 2 && ((mixSeed(seed ^ std::uint64_t(index)) & 3u) != 0));
-            const bool backbeat = pulse == 1 || pulse == 3;
-            if (!downbeat && !backbeat) continue;
-            add(barStart + pulse * beat, downbeat ? 0.16 : 0.095,
-                downbeat ? 58.0 : 164.0, downbeat ? 0.34f : 0.23f);
-            const auto hatField = seed ^ (std::uint64_t(index) * 0x4841540000000001ULL) ^
-                                  (std::uint64_t(pulse) * 0x9e3779b97f4a7c15ULL);
-            if (mixSeed(hatField) % 4u < static_cast<unsigned>(surprise + 1))
-                add(barStart + (pulse + 0.5) * beat, 0.045, 880.0, 0.075f);
+        const double unitsPerBar = compoundSixEight ? 3.0 : double(std::clamp(beatsPerBar, 2, 7));
+        const int steps = compoundSixEight ? 6 : int(unitsPerBar);
+        const double step = beat * (compoundSixEight ? 0.5 : 1.0);
+        const double barStart = index * beat * unitsPerBar;
+        for (int pulse = 0; pulse < steps; ++pulse) {
+            const auto pulseSeed = mixSeed(seed ^ (std::uint64_t(index) * 0x4841540000000001ULL) ^
+                (std::uint64_t(pulse) * 0x9e3779b97f4a7c15ULL));
+            if (!expanded) {
+                const bool downbeat = pulse == 0 || (pulse == 2 && ((mixSeed(seed ^ std::uint64_t(index)) & 3u) != 0));
+                const bool backbeat = pulse == 1 || pulse == 3;
+                if (downbeat || backbeat)
+                    add(barStart + pulse * step, downbeat ? 0.16 : 0.095,
+                        downbeat ? 58.0 : 164.0, downbeat ? 0.34f : 0.23f);
+                const auto hatField = seed ^ (std::uint64_t(index) * 0x4841540000000001ULL) ^
+                    (std::uint64_t(pulse) * 0x9e3779b97f4a7c15ULL);
+                if (mixSeed(hatField) % 4u < static_cast<unsigned>(surprise + 1))
+                    add(barStart + (pulse + 0.5) * step, 0.045, 880.0, 0.075f);
+                continue;
+            }
+            const unsigned style = static_cast<unsigned>(mixSeed(seed ^ 0x52485954484d0003ULL) % 6u);
+            const bool downbeat = pulse == 0;
+            const bool accent = downbeat || (style == 0 ? pulse % 2 == 0 :
+                style == 1 ? pulse == steps / 2 : style == 2 ? (pulse + index) % 3 == 0 :
+                style == 3 ? (pulse == steps / 2 || pulse == steps - 1) :
+                style == 4 ? (pulseSeed & 1u) != 0 : (pulse == 1 || pulse == steps - 1));
+            const bool extra = !downbeat && (pulseSeed % (surprise == 0 ? 7u : surprise == 1 ? 4u : 2u) == 0);
+            if (accent || extra)
+                add(barStart + pulse * step, downbeat ? 0.17 : (extra ? 0.07 : 0.12),
+                    downbeat ? (style % 2 == 0 ? 55.0 : 73.0) : (style % 3 == 0 ? 196.0 : 148.0),
+                    downbeat ? 0.35f : (extra ? 0.12f : 0.25f));
+            const auto hatRate = surprise == 0 ? 5u : surprise == 1 ? 3u : 2u;
+            if (pulseSeed % hatRate == 0)
+                add(barStart + (pulse + 0.5) * step, 0.035, style % 2 == 0 ? 880.0 : 1320.0, 0.065f);
         }
     }
     return result;
+}
+
+void applySeededScaleAndContour(Sequence& events, std::uint64_t seed,
+                                int section, bool expanded) noexcept {
+    if (!expanded || events.count <= 0) return;
+    const auto scaleField = mixSeed(seed ^ (0x5343414c45000003ULL + std::uint64_t(section)));
+    const auto tonic = static_cast<int>(mixSeed(seed ^ 0x544f4e4943000003ULL) % 12u);
+    const auto preset = static_cast<FormulaScalePreset>(scaleField % 27u);
+    const auto scale = makeFormulaScale(preset);
+    const auto gesture = mixSeed(seed ^ (0x4745535455524503ULL + std::uint64_t(section)));
+    const int contourMode = static_cast<int>(gesture % 6u);
+    double anchor = 60.0;
+    if (events.count > 0 && events.notes[0].frequency > 0.0)
+        anchor = 69.0 + 12.0 * std::log2(events.notes[0].frequency / 440.0);
+    const int transpositions[] = {0, 2, -2, 5, -5, 7};
+    for (int index = 0; index < events.count; ++index) {
+        auto& note = events.notes[static_cast<std::size_t>(index)];
+        if (!std::isfinite(note.frequency) || note.frequency <= 0.0) continue;
+        double midi = 69.0 + 12.0 * std::log2(note.frequency / 440.0);
+        if (contourMode == 1) midi = anchor * 2.0 - midi;
+        else if (contourMode == 2) midi = anchor + (midi - anchor) * 1.35;
+        else if (contourMode == 3) midi = anchor + (midi - anchor) * 0.68;
+        midi += transpositions[(gesture >> 8u) % std::size(transpositions)];
+        double closest = midi;
+        double distance = 1.0e9;
+        for (int octave = -3; octave <= 8; ++octave) {
+            for (int degree = 0; degree < scale.degreeCount; ++degree) {
+                const double candidate = tonic + scale.tonicCents / 100.0 +
+                    scale.degreesCents[static_cast<std::size_t>(degree)] / 100.0 + octave * 12.0;
+                const double delta = std::abs(candidate - midi);
+                if (delta < distance) { distance = delta; closest = candidate; }
+            }
+        }
+        closest = std::clamp(closest, 30.0, 100.0);
+        note.frequency = 440.0 * std::exp2((closest - 69.0) / 12.0);
+    }
 }
 
 Sequence textureSequence(const Sequence& source, double bpm) noexcept {
@@ -154,7 +221,21 @@ std::array<std::int16_t, Cell::waveformSize> waveformFor(const Sequence& sequenc
 }
 
 Sequence shapedPhrase(std::uint64_t seed, const SeedTrackOptions& options, int block,
-                      int section, bool reprise, double bpm) {
+                      int section, bool reprise, double bpm, int beatsPerBar,
+                      bool compoundSixEight) {
+    if (options.generatorVersion >= 3) {
+        const auto repeatWindow = std::uint64_t(3 - options.surprise);
+        const auto phraseIndex = options.form == SeedTrackForm::collage
+            ? static_cast<std::uint64_t>(block)
+            : static_cast<std::uint64_t>(block) / repeatWindow;
+        const auto phraseSeed = mixSeed(seed ^ (0x53454354494f4e03ULL +
+            std::uint64_t(section) * 0x9e3779b97f4a7c15ULL) ^
+            (phraseIndex * 0x424c4f434b000003ULL) ^ (reprise ? 0x52455455524e0003ULL : 0ULL));
+        const auto variation = static_cast<unsigned>(mixSeed(phraseSeed ^ 0x5641524941544503ULL) % 7u);
+        const auto version = 7u + static_cast<unsigned>(mixSeed(phraseSeed ^ 0x5048524153450003ULL) % 3u);
+        return phraseFromSeed(phraseSeed, variation, version, bpm, 0x0f,
+                              beatsPerBar, compoundSixEight, {});
+    }
     const auto motif = mixSeed(seed ^ 0x4d4f544946415243ULL);
     auto phraseSeed = motif;
     unsigned variation = static_cast<unsigned>(block % 4);
@@ -170,6 +251,12 @@ Sequence shapedPhrase(std::uint64_t seed, const SeedTrackOptions& options, int b
         version = 9;
     }
     return phraseFromSeed(phraseSeed, variation, version, bpm, 0x0f, 4, false, {});
+}
+
+SeededScale seededScale(std::uint64_t seed, int section) noexcept {
+    const auto field = mixSeed(seed ^ (0x5343414c45000003ULL + std::uint64_t(section)));
+    return {static_cast<FormulaScalePreset>(field % 27u),
+            static_cast<int>(mixSeed(seed ^ 0x544f4e4943000003ULL) % 12u)};
 }
 
 void shapeTrackRole(Sequence& events, VoiceRole role, int section, bool ending,
@@ -245,6 +332,23 @@ void applyTrackPalette(Song& song, SeedTrackPalette palette) {
 }
 
 } // namespace
+
+SeedTrackSeedPreset seedTrackSeedPresetV3(std::uint64_t seed) noexcept {
+    SeedTrackSeedPreset preset;
+    if (seed == 0) return preset;
+    constexpr int meters[] = {2, 3, 4, 5, 6, 7, 8}; // 8 is 6/8.
+    const int meter = meters[mixSeed(seed ^ 0x4d45544552000003ULL) % std::size(meters)];
+    preset.compoundSixEight = meter == 8;
+    preset.beatsPerBar = preset.compoundSixEight ? 3 : meter;
+    preset.bitDepth = (mixSeed(seed ^ 0x4249545300000003ULL) & 1u) == 0 ? 8 : 16;
+    preset.timbreMode = static_cast<int>(mixSeed(seed ^ 0x54494d4252450003ULL) % 5u);
+    preset.shapeMode = static_cast<int>(mixSeed(seed ^ 0x5348415045000003ULL) % 4u);
+    preset.shapeDrive = 0.7f + float(mixSeed(seed ^ 0x4452495645000003ULL) % 231u) / 100.0f;
+    const auto scale = seededScale(seed, 0);
+    preset.scale = scale.preset;
+    preset.tonic = scale.tonic;
+    return preset;
+}
 
 SeedTrackCue seedTrackTextCue(std::string_view text) noexcept {
     bool hasText = false;
@@ -345,26 +449,74 @@ std::array<SeedTrackPart, seedTrackPartCount> seedTrackParts(
     const auto base = bass | rhythm;
     const unsigned development = base | (options.form == SeedTrackForm::collage
         ? harmony | texture : melody | (options.surprise == 0 ? harmony : 0u));
-    const int developmentStart = (blocks + 3) / 4;
-    const int breakStart = (blocks * 2 + 3) / 4;
-    const int returnStart = (blocks * 3 + 3) / 4;
-    const int endingStart = blocks >= 8 ? blocks - 1 : blocks;
     const bool falling = options.cue == SeedTrackCue::fall;
     const bool rising = options.cue == SeedTrackCue::rise;
+    int developmentStart = (blocks + 3) / 4;
+    int breakStart = (blocks * 2 + 3) / 4;
+    int returnStart = (blocks * 3 + 3) / 4;
+    int endingStart = blocks >= 8 ? blocks - 1 : blocks;
+    unsigned openingChannels = openings[openingChoice % 3u];
+    unsigned developmentChannels = development;
+    unsigned breakChannels = breaks[breakChoice % 3u] | (sparseBreak ? 0u : harmony);
+    unsigned returnChannels = all;
+    unsigned endingChannels = texture | (falling ? 0u : (openingChoice % 2u == 0 ? melody : harmony));
+    float openingGain = 0.80f, developmentGain = 0.82f, breakGain = 0.78f,
+          returnGain = 1.0f, endingGain = 0.76f;
+    float endingTail = falling ? 0.40f : 0.54f;
+    if (options.generatorVersion >= 3) {
+        const auto arrangement = mixSeed(seed ^ 0x415252414e474503ULL);
+        constexpr unsigned openMasks[] = {melody, texture, melody | texture, melody | bass,
+            harmony | texture, melody | rhythm, bass | texture, harmony | rhythm};
+        constexpr unsigned developmentMasks[] = {all, melody | harmony | bass | rhythm,
+            melody | bass | texture, harmony | bass | rhythm, melody | harmony | texture,
+            bass | rhythm | texture};
+        constexpr unsigned breakMasks[] = {melody, bass, texture, melody | texture,
+            harmony | rhythm, bass | rhythm, melody | bass};
+        constexpr unsigned returnMasks[] = {all, all ^ texture, all ^ rhythm,
+            melody | harmony | bass | texture, melody | bass | rhythm | texture};
+        constexpr unsigned endingMasks[] = {melody, harmony, texture, melody | texture,
+            bass | texture, harmony | texture, melody | bass};
+        openingChannels = openMasks[(arrangement >> 4u) % std::size(openMasks)];
+        developmentChannels = developmentMasks[(arrangement >> 9u) % std::size(developmentMasks)];
+        breakChannels = breakMasks[(arrangement >> 14u) % std::size(breakMasks)];
+        returnChannels = returnMasks[(arrangement >> 19u) % std::size(returnMasks)];
+        endingChannels = endingMasks[(arrangement >> 24u) % std::size(endingMasks)];
+        const int maxIntro = std::max(1, blocks / 3);
+        int introBlocks = 1 + int((arrangement >> 29u) % std::uint64_t(maxIntro));
+        int developmentBlocks = std::max(1, (blocks - introBlocks) / 3);
+        int breakBlocks = std::max(1, (blocks - introBlocks - developmentBlocks) / 3);
+        const int endingBlocks = blocks >= 8 ? 1 + int((arrangement >> 37u) & 1u) : 0;
+        while (introBlocks + developmentBlocks + breakBlocks + endingBlocks >= blocks &&
+               (developmentBlocks > 1 || breakBlocks > 1 || introBlocks > 1)) {
+            if (developmentBlocks >= breakBlocks && developmentBlocks > 1) --developmentBlocks;
+            else if (breakBlocks > 1) --breakBlocks;
+            else --introBlocks;
+        }
+        developmentStart = introBlocks;
+        breakStart = introBlocks + developmentBlocks;
+        returnStart = introBlocks + developmentBlocks + breakBlocks;
+        endingStart = blocks - endingBlocks;
+        const auto gainField = mixSeed(seed ^ 0x44594e414d494303ULL);
+        openingGain = 0.48f + float(gainField & 0xffu) / 510.0f;
+        developmentGain = 0.62f + float((gainField >> 8u) & 0xffu) / 670.0f;
+        breakGain = 0.42f + float((gainField >> 16u) & 0xffu) / 600.0f;
+        returnGain = 0.72f + float((gainField >> 24u) & 0xffu) / 900.0f;
+        endingGain = 0.52f + float((gainField >> 32u) & 0xffu) / 850.0f;
+        endingTail = 0.24f + float((gainField >> 40u) & 0xffu) / 900.0f;
+    }
     const auto motifChannel = options.motifStem >= 0 && options.motifStem < Song::stemCount
         ? (1u << options.motifStem) : 0u;
     parts[0] = {SeedTrackPartName::opening, 0, developmentStart,
-                openings[openingChoice % 3u] | motifChannel, 0.80f, 0.88f};
+                openingChannels | motifChannel, openingGain, std::min(1.0f, openingGain + 0.12f)};
     parts[1] = {SeedTrackPartName::development, developmentStart, breakStart,
-                development, falling ? 1.0f : (rising ? 0.62f : 0.82f),
+                developmentChannels, falling ? 1.0f : (rising ? 0.62f : developmentGain),
                 falling ? 0.63f : 1.0f};
     parts[2] = {SeedTrackPartName::breakSection, breakStart, returnStart,
-                breaks[breakChoice % 3u] | (sparseBreak ? 0u : harmony), 0.78f, 0.70f};
+                breakChannels, breakGain, std::max(0.25f, breakGain - 0.12f)};
     parts[3] = {SeedTrackPartName::returnSection, returnStart, endingStart,
-                all, 1.0f, 0.92f};
+                returnChannels, returnGain, std::min(1.0f, returnGain + 0.10f)};
     parts[4] = {SeedTrackPartName::ending, endingStart, blocks,
-                texture | (falling ? 0u : (openingChoice % 2u == 0 ? melody : harmony)),
-                0.76f, falling ? 0.40f : 0.54f};
+                endingChannels, endingGain, endingTail};
     int firstBlock = 0;
     for (std::size_t i = 0; i < parts.size(); ++i) {
         auto& part = parts[i];
@@ -404,14 +556,16 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
     const auto& first = song.bank[0].formulaOrigin;
     if (first.sourceId != "risco.track.seed.v4" && first.sourceId != "risco.track.seed.v5" &&
         first.sourceId != "risco.track.seed.v6" && first.sourceId != "risco.track.seed.v7" &&
-        first.sourceId != "risco.track.seed.v8" && first.sourceId != "risco.track.seed.v9") return false;
+        first.sourceId != "risco.track.seed.v8" && first.sourceId != "risco.track.seed.v9" &&
+        first.sourceId != "risco.track.seed.v10") return false;
     for (int i = 0; i < song.cellCount; ++i) {
         const auto& origin = song.bank[static_cast<std::size_t>(i)].formulaOrigin;
         if (origin.sourceId != first.sourceId || origin.source != first.source) return false;
     }
     SeedTrackOptions options;
     options.bpm = song.bpm;
-    options.generatorVersion = first.sourceId == "risco.track.seed.v8" ||
+    options.generatorVersion = first.sourceId == "risco.track.seed.v10" ? 3 :
+                               first.sourceId == "risco.track.seed.v8" ||
                                first.sourceId == "risco.track.seed.v9" ? 2 : 1;
     std::vector<std::string_view> fields;
     const std::string_view description(first.source);
@@ -451,7 +605,7 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
             if (hasPalette) options.palette = static_cast<SeedTrackPalette>(value);
         } else if (field.rfind("generator: ", 0) == 0) {
             hasGeneratorVersion = integer(field.substr(11), options.generatorVersion) &&
-                                  options.generatorVersion == 2;
+                                  (options.generatorVersion == 2 || options.generatorVersion == 3);
         } else if (field.rfind("motif-return-mode: ", 0) == 0) {
             hasMotifReturn = integer(field.substr(19), value) && value >= 1 && value <= 3;
             if (hasMotifReturn) options.motifReturn = static_cast<SeedTrackMotifReturn>(value);
@@ -512,12 +666,13 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
             }
         }
     }
-    if (!hasForm || !hasSurprise || !hasDuration || !hasPulse || !hasPalette || !options.arrangeByParts ||
+    if (!hasForm || !hasSurprise || !hasDuration || !hasPulse || !hasPalette ||
         options.surprise < 0 || options.surprise > 2 || options.durationBars < seedTrackMinBars ||
         options.durationBars > seedTrackMaxBars || options.durationBars % 4 != 0 ||
         (options.motif.count > 0 && !validSeedTrackMotif(options.motif)) ||
-        (options.generatorVersion < 1 || options.generatorVersion > 2 ||
-         ((first.sourceId == "risco.track.seed.v8" || first.sourceId == "risco.track.seed.v9") &&
+        (options.generatorVersion < 1 || options.generatorVersion > 3 ||
+         ((first.sourceId == "risco.track.seed.v8" || first.sourceId == "risco.track.seed.v9" ||
+           first.sourceId == "risco.track.seed.v10") &&
           !hasGeneratorVersion) ||
          (first.sourceId == "risco.track.seed.v9" && !hasMotifReturn) ||
          ((first.sourceId == "risco.track.seed.v6" || first.sourceId == "risco.track.seed.v7") &&
@@ -530,7 +685,8 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
     Song regenerated;
     if (!generateSeedTrack(song.compositionSeed, options, regenerated) ||
         regenerated.cellCount != song.cellCount || regenerated.placementCount != song.placementCount ||
-        regenerated.beatsPerBar != song.beatsPerBar) return false;
+        regenerated.beatsPerBar != song.beatsPerBar ||
+        regenerated.compoundSixEight != song.compoundSixEight) return false;
     const auto sameSavedNumber = [](double expected, double actual) {
         return std::isfinite(expected) && std::isfinite(actual) &&
                std::abs(expected - actual) <= 1.0e-5 * std::max({1.0, std::abs(expected), std::abs(actual)});
@@ -583,7 +739,7 @@ FormulaOrigin legacySeedTrackOrigin(const SeedTrackOptions& options) {
 }
 
 FormulaOrigin seedTrackOrigin(const SeedTrackOptions& options) {
-    const bool shaped = options.form != SeedTrackForm::original;
+    const bool shaped = options.generatorVersion >= 3 || options.form != SeedTrackForm::original;
     auto description = std::string(options.form == SeedTrackForm::collage ? "Form: collage" :
                                     options.form == SeedTrackForm::arc ? "Form: arc" : "Form: original") +
         "; surprise: " + std::to_string(options.surprise) +
@@ -611,7 +767,7 @@ FormulaOrigin seedTrackOrigin(const SeedTrackOptions& options) {
         if (options.motifReturnStem >= 0)
             description += "; motif-return: " + std::to_string(options.motifReturnStem);
     }
-    if (options.generatorVersion >= 2) description += "; generator: 2";
+    if (options.generatorVersion >= 2) description += "; generator: " + std::to_string(options.generatorVersion);
     if (options.motifReturn != SeedTrackMotifReturn::automatic)
         description += "; motif-return-mode: " + std::to_string(static_cast<int>(options.motifReturn));
     const bool edited = hasPartEdits(options);
@@ -634,7 +790,8 @@ FormulaOrigin seedTrackOrigin(const SeedTrackOptions& options) {
     }
     const bool extended = edited && std::any_of(options.partEdits.begin(), options.partEdits.end(),
         [](const SeedTrackPartEdit& part) { return part.dynamics == SeedTrackPartDynamics::arch; });
-    const auto* sourceId = options.generatorVersion >= 2 && options.motifReturn != SeedTrackMotifReturn::automatic
+    const auto* sourceId = options.generatorVersion >= 3 ? "risco.track.seed.v10" :
+        options.generatorVersion >= 2 && options.motifReturn != SeedTrackMotifReturn::automatic
         ? "risco.track.seed.v9" : options.generatorVersion >= 2 ? "risco.track.seed.v8" :
         extended ? "risco.track.seed.v7" : edited ? "risco.track.seed.v6" :
         (options.motif.count > 0 ? "risco.track.seed.v5" :
@@ -667,7 +824,7 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
         (options.motif.count == 0 ? (options.motifStem != -1 || options.motifReturnStem != -1) :
          (!isMotifStem(options.motifStem) ||
           (options.motifReturnStem != -1 && !isMotifStem(options.motifReturnStem)))) ||
-        options.generatorVersion < 1 || options.generatorVersion > 2 ||
+        options.generatorVersion < 1 || options.generatorVersion > 3 ||
         options.motifReturn < SeedTrackMotifReturn::automatic ||
         options.motifReturn > SeedTrackMotifReturn::mirrorRetrograde ||
         (options.bpm != 0.0 && (!std::isfinite(options.bpm) || options.bpm < 40.0 || options.bpm > 240.0)))
@@ -688,8 +845,19 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
     Song candidate;
     candidate.bpm = options.bpm > 0.0 ? options.bpm :
         88.0 + double(mixSeed(seed ^ 0x545241434b54454dULL) % 45u);
-    candidate.beatsPerBar = 4;
-    candidate.timbreMode = 1;
+    const bool expanded = options.generatorVersion >= 3;
+    if (expanded) {
+        const auto preset = seedTrackSeedPresetV3(seed);
+        candidate.compoundSixEight = preset.compoundSixEight;
+        candidate.beatsPerBar = preset.beatsPerBar;
+        candidate.bitDepth = preset.bitDepth;
+        candidate.timbreMode = preset.timbreMode;
+        candidate.shapeMode = preset.shapeMode;
+        candidate.shapeDrive = preset.shapeDrive;
+    } else {
+        candidate.beatsPerBar = 4;
+        candidate.timbreMode = 1;
+    }
     candidate.masterGain = 0.28f;
     candidate.stemGain = {{0.82f, 0.62f, 0.78f, 0.52f, 0.38f}};
     candidate.stemPan = {{-0.16f, 0.12f, 0.0f, 0.0f, 0.24f}};
@@ -700,7 +868,7 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
     candidate.compositionSeedAlgorithm = compositionSeedAlgorithmV1;
     candidate.compositionSeedLocks = compositionSeedDefaultLocks;
     candidate.compositionSeedLevel = static_cast<std::uint8_t>(CompositionSeedLevel::wide);
-    const bool shaped = options.form != SeedTrackForm::original;
+    const bool shaped = options.generatorVersion >= 3 || options.form != SeedTrackForm::original;
     if (shaped && options.surprise > 0) {
         candidate.stemEffect[1] = 8;
         candidate.stemReverbMix[1] = 0.13f;
@@ -738,7 +906,8 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
         const bool ending = block == phraseBlocks - 1;
         const auto blockSeed = mixSeed(seed ^ (0x424c4f434b000001ULL + std::uint64_t(sourceBlock)));
         const unsigned version = 7u + static_cast<unsigned>(sourceBlock % 3);
-        const auto phrase = shaped ? shapedPhrase(seed, options, sourceBlock, section, reprise, candidate.bpm) :
+        const auto phrase = shaped ? shapedPhrase(seed, options, sourceBlock, section, reprise, candidate.bpm,
+                                                   candidate.beatsPerBar, candidate.compoundSixEight) :
             phraseFromSeed(blockSeed, static_cast<unsigned>(sourceBlock % 7), version,
                                            candidate.bpm, 0x0f, candidate.beatsPerBar,
                                            candidate.compoundSixEight, {});
@@ -748,16 +917,21 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
             if ((part->channels & (1u << roleIndex)) == 0) continue;
             auto events = roleIndex < int(voiceRoles.size())
                 ? roleSequence(phrase, voiceRoles[static_cast<size_t>(roleIndex)])
-                : roleIndex == 3 ? rhythmSequence(phrase, candidate.bpm, 4, blockSeed, options.surprise)
+                : roleIndex == 3 ? rhythmSequence(phrase, candidate.bpm, 4, blockSeed, options.surprise,
+                                                  candidate.beatsPerBar, candidate.compoundSixEight, expanded)
                                  : textureSequence(phrase, candidate.bpm);
             if (events.count < 1) return false;
-            if (opening && roleIndex == options.motifStem)
+            const bool opensMotif = opening && roleIndex == options.motifStem;
+            const bool returnsMotif = reprise && roleIndex == returnStem;
+            if (opensMotif)
                 events = voiceMotif(options.motif, events, roleIndex, candidate.bpm);
-            else if (reprise && roleIndex == returnStem) {
+            else if (returnsMotif) {
                 const auto motif = options.generatorVersion >= 2
                     ? developedReturnMotif(options.motif, effectiveMotifReturn(options)) : options.motif;
                 events = voiceMotif(motif, events, roleIndex, candidate.bpm);
             }
+            if (expanded && !opensMotif && !returnsMotif)
+                applySeededScaleAndContour(events, seed, section, true);
             if (shaped && roleIndex < int(voiceRoles.size()))
                 shapeTrackRole(events, voiceRoles[static_cast<size_t>(roleIndex)], section, ending, blockSeed, options);
             if (shaped && roleIndex == 3)
@@ -798,9 +972,10 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
                 shapePulse(events, VoiceRole::lead, options.pulse, candidate.bpm);
             const auto label = std::string(names[static_cast<size_t>(roleIndex)]) + " " +
                                std::to_string(block + 1);
+            const auto color = expanded ? seededScale(seed, section) : SeededScale{};
             const auto cellId = storeFormulaEventCell(candidate, "0", label,
-                waveformFor(events, thumbnailMode), events, FormulaScalePreset::major,
-                FormulaScaleMotion::follow, 0, candidate.bpm, origin, 0, 1, 0.0, 0,
+                waveformFor(events, thumbnailMode), events, color.preset,
+                FormulaScaleMotion::follow, color.tonic, candidate.bpm, origin, 0, 1, 0.0, 0,
                 {{-1, -1, -1, -1}}, false, 0);
             if (cellId == 0) return false;
             auto* cell = const_cast<Cell*>(findCell(candidate, cellId));

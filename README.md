@@ -31,6 +31,16 @@ plan records its seed and chosen parameters in the manifest, so generating the
 same plan again remains deterministic; editing the seed or parameters makes a
 new plan.
 
+Generator V3 broadens that seed-led grammar for new full tracks and albums.
+It varies meter (including 6/8), a 27-scale palette and tonic, bit depth,
+timbre, waveform shaping and drive, while developing phrases, contours,
+rhythmic patterns, section lengths, channel entrances and dynamics from the
+track seed. Album tracks derive their own musical choices from independent
+seeds, so a shared album profile does not force a repeating sequence of the
+same few arrangements. The reviews show the selected musical color before
+files are created. The seed and versioned recipe preserve reproducibility;
+users can still edit the available composition parameters before generation.
+
 ## Generative albums
 
 The full track and album dialogs offer **By parts** and **Continuous** arrangements.
@@ -47,7 +57,8 @@ motif. In generation V2, medium surprise mirrors the motif's intervals on its
 return; high surprise also reverses the attack order. The opening remains the
 original motif. The **Retorno do motivo** choice defaults to Automatic, or can
 be set manually to Literal, Mirror, or Mirror + retrograde independently of
-surprise. Older V1 tracks retain their original behavior.
+surprise. Generator V3 applies the expanded seed-led grammar to new tracks;
+older V1 and V2 tracks retain their original behavior.
 
 The album planner creates up to 12 independent `.risco` projects from a
 numeric root seed, the current text or the current drawing. A text or drawing
@@ -57,14 +68,16 @@ per track with a comma-separated sequence starting at track 1: `O` for
 Original, `R` for Related, `C` for Contrasting, and `-` to use the album-wide
 profile for that track. For example, `C,R,-,O` overrides the first four
 tracks; later tracks use the album-wide profile. The plan review lists each
-track's effective profile, form, BPM and duration. For non-original profiles,
-it also lists the generated pulse, palette and surprise level before files
-are created.
+track's effective profile, form, BPM and duration. V3 also lists each track's
+tonic, scale, meter and bit depth. For non-original profiles, it lists the
+generated pulse, palette and surprise level before files are created.
 
 The `album.risco-manifest` records the plan and project/render checkpoints.
-Manifest V6 marks new text- and drawing-based albums whose returns develop by
-surprise level; V5 preserves the earlier literal motif return. Numeric albums
-use V1 to V4 according to their profile and arrangement. Choose **Resume
+Manifest V7 records V3's per-track generation choices and works with numeric,
+text and drawing seeds. Manifest V6 marks earlier text- and drawing-based
+albums whose returns develop by surprise level; V5 preserves the earlier
+literal motif return. Numeric albums made by earlier versions use V1 to V4.
+Choose **Resume
 projects** in the Album menu and open the album folder to continue generation
 from its manifest. WAV rendering can be resumed from the same folder.
 

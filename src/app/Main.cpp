@@ -6484,7 +6484,7 @@ private:
                 request.profile = static_cast<risco::AlbumMusicProfile>(profileId - 1);
                 request.arrangeByParts = arrangementId == 1;
                 request.source = sources[static_cast<std::size_t>(sourceId - 1)];
-                request.generatorVersion = request.source.material == risco::SeedTrackMaterial::none ? 1 : 2;
+                request.generatorVersion = 3;
                 if (!parseAlbumTrackProfiles(trackProfilesText, request.trackCount, request.trackProfiles)) {
                     safeThis->status.setText(safeThis->uiText(
                         "Perfis inválidos. Use uma sequência O, R, C ou - (por exemplo: C,R,-,O).",
@@ -6556,6 +6556,14 @@ private:
                 juce::String(plan.bpm, 1) + " BPM / " + juce::String(plan.durationBars) +
                 uiText(" compassos · ", " bars · ", " mesures · ", " compases · ") +
                 forms[static_cast<int>(plan.form)];
+            if (plan.generatorVersion >= 3) {
+                const auto color = risco::seedTrackSeedPresetV3(plan.seed);
+                const auto meter = color.compoundSixEight ? juce::String("6/8")
+                    : juce::String(color.beatsPerBar) + "/4";
+                summary += utf8(" · ") + utf8(risco::pitchClassName(color.tonic)) + " " +
+                    juce::String::fromUTF8(risco::formulaScaleName(color.scale)) + " · " + meter +
+                    " · " + juce::String(color.bitDepth) + " bit";
+            }
             if (plan.form != risco::SeedTrackForm::original)
                 summary += juce::String(" · ") + pulses[static_cast<int>(plan.pulse)] +
                     " · " + palettes[static_cast<int>(plan.palette)] +
@@ -6896,7 +6904,7 @@ private:
                     }
                 }
                 risco::SeedTrackOptions options;
-                options.generatorVersion = 2;
+                options.generatorVersion = 3;
                 options.form = formChoice->getSelectedId() == 2
                     ? risco::SeedTrackForm::collage : risco::SeedTrackForm::arc;
                 options.arrangeByParts = arrangementChoice->getSelectedId() == 1;
@@ -7116,6 +7124,8 @@ private:
         const auto channels = seedTrackChannelLabels();
         const auto parts = risco::seedTrackParts(candidate->compositionSeed, options);
         const int durationBars = options.arrangeByParts ? parts.back().endBlock * 4 : options.durationBars;
+        const auto color = options.generatorVersion >= 3
+            ? risco::seedTrackSeedPresetV3(candidate->compositionSeed) : risco::SeedTrackSeedPreset{};
         if (options.motifStem >= 0) {
             const auto& returnPart = parts[static_cast<std::size_t>(risco::SeedTrackPartName::returnSection)];
             const auto motifVoice = [&channels](int stem, unsigned active) -> juce::String {
@@ -7195,6 +7205,16 @@ private:
             uiText("Duração estrutural: ", "Structural length: ", "Durée structurelle : ", "Duración estructural: ") +
             juce::String(durationBars) + uiText(" compassos · ", " bars · ", " mesures · ", " compases · ") +
             juce::String(candidate->bpm, 1) + " BPM\n" +
+            (options.generatorVersion >= 3
+                ? uiText("Cor musical: ", "Musical color: ", "Couleur musicale : ", "Color musical: ") +
+                    utf8(risco::pitchClassName(color.tonic)) + " " +
+                    juce::String::fromUTF8(risco::formulaScaleName(color.scale)) + " · " +
+                    (color.compoundSixEight ? juce::String("6/8") : juce::String(color.beatsPerBar) + "/4") +
+                    " · " + juce::String(color.bitDepth) + " bit · " +
+                    uiText("timbre ", "timbre ", "timbre ", "timbre ") +
+                    juce::String(candidate->timbreMode) + " · shape " + juce::String(candidate->shapeMode) +
+                    " · drive " + juce::String(candidate->shapeDrive, 2) + "\n"
+                : juce::String()) +
             uiText("Células: ", "Cells: ", "Cellules : ", "Células: ") + juce::String(candidate->cellCount) +
             "\n" + arrangement +
             uiText("Ouça a proposta antes de salvar. Ao salvar, a faixa abre e toca uma vez.", "Preview before saving. Saving opens the new track and plays it once.", "Écoutez avant de sauvegarder. La sauvegarde ouvre le morceau et le joue une fois.", "Escucha antes de guardar. Al guardar, la pieza se abre y suena una vez."),

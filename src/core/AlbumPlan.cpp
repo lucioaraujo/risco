@@ -64,6 +64,15 @@ void planTrackMusic(const AlbumPlanRequest& request, int index, AlbumTrackPlan& 
     const auto overrideProfile = request.trackProfiles[static_cast<size_t>(index)];
     track.profile = overrideProfile == AlbumMusicProfile::automatic ? request.profile : overrideProfile;
     if (track.profile == AlbumMusicProfile::original) return;
+    if (request.generatorVersion >= 3) {
+        const auto style = mix(track.seed ^ 0x414c42554d535459ULL);
+        const bool contrast = track.profile == AlbumMusicProfile::contrasting;
+        track.form = (style & 1u) == 0 ? SeedTrackForm::arc : SeedTrackForm::collage;
+        track.surprise = contrast ? int((style >> 5u) % 3u) : int((style >> 5u) % 2u);
+        track.palette = static_cast<SeedTrackPalette>(1u + ((style >> 9u) % 3u));
+        track.pulse = static_cast<SeedTrackPulse>((style >> 13u) % 3u);
+        return;
+    }
     const bool contrast = track.profile == AlbumMusicProfile::contrasting;
     const int formOffset = static_cast<int>(mix(request.seed ^ 0x464f524d00000002ULL) % 2);
     const int paletteOffset = static_cast<int>(mix(request.seed ^ 0x50414c4554544502ULL) % 3);
@@ -83,8 +92,8 @@ bool makeAlbumPlan(const AlbumPlanRequest& request, AlbumPlan& destination) {
         !std::isfinite(request.tempoSpread) || request.tempoSpread < 0.0 || request.tempoSpread > 40.0 ||
         static_cast<unsigned>(request.contour) > static_cast<unsigned>(AlbumTempoContour::arc) ||
         request.profile > AlbumMusicProfile::contrasting || !validSource(request.source)) return false;
-    if (request.generatorVersion < 1 || request.generatorVersion > 2 ||
-        (request.source.material == SeedTrackMaterial::none && request.generatorVersion != 1)) return false;
+    if (request.generatorVersion < 1 || request.generatorVersion > 3 ||
+        (request.source.material == SeedTrackMaterial::none && request.generatorVersion == 2)) return false;
     for (int index = 0; index < AlbumPlan::maxTracks; ++index) {
         const auto profile = request.trackProfiles[static_cast<size_t>(index)];
         if (profile != AlbumMusicProfile::automatic && profile > AlbumMusicProfile::contrasting)
@@ -122,6 +131,7 @@ bool makeAlbumPlan(const AlbumPlanRequest& request, AlbumPlan& destination) {
         }
         auto& track = candidate.tracks[static_cast<size_t>(index)];
         track.seed = trackSeed;
+        track.generatorVersion = request.generatorVersion;
         track.bpm = std::clamp(request.centerBpm + offset, 40.0, 240.0);
         const auto lengthChoice = mix(trackSeed ^ 0x4455524154494f4eULL) % 3u;
         track.durationBars = 48 + static_cast<int>(lengthChoice) * 16;
@@ -131,6 +141,12 @@ bool makeAlbumPlan(const AlbumPlanRequest& request, AlbumPlan& destination) {
     }
     destination = candidate;
     return true;
+}
+
+double albumTrackDurationSeconds(const AlbumTrackPlan& track) noexcept {
+    const int beats = track.generatorVersion >= 3
+        ? seedTrackSeedPresetV3(track.seed).beatsPerBar : 4;
+    return track.durationBars * double(beats) * 60.0 / track.bpm;
 }
 
 bool generateAlbumTrack(const AlbumPlan& plan, int trackIndex, Song& destination) {
@@ -147,7 +163,12 @@ bool albumTrackMatchesProject(const AlbumTrackPlan& track, const Song& song) {
     const auto expected = seedTrackOrigin(options);
     const int cellCount = std::clamp(song.cellCount, 0, int(song.bank.size()));
     if (track.arrangeByParts || track.source.material != SeedTrackMaterial::none) {
-        if (song.beatsPerBar != 4 || song.placementCount <= 0 ||
+        const auto meter = track.generatorVersion >= 3
+            ? seedTrackSeedPresetV3(track.seed) : SeedTrackSeedPreset{};
+        const int expectedBeats = track.generatorVersion >= 3 ? meter.beatsPerBar : 4;
+        const bool expectedCompound = track.generatorVersion >= 3 && meter.compoundSixEight;
+        if (song.beatsPerBar != expectedBeats || song.compoundSixEight != expectedCompound ||
+            song.placementCount <= 0 ||
             song.placementCount > int(song.grid.size())) return false;
         double end = 0.0;
         for (int i = 0; i < song.placementCount; ++i) {
@@ -155,7 +176,7 @@ bool albumTrackMatchesProject(const AlbumTrackPlan& track, const Song& song) {
             end = std::max(end, placementStartSeconds(song, placement) +
                                 placementLengthSeconds(song, placement));
         }
-        if (std::abs(end - track.durationBars * 240.0 / track.bpm) > 0.02) return false;
+        if (std::abs(end - albumTrackDurationSeconds(track)) > 0.02) return false;
         return std::any_of(song.bank.begin(), song.bank.begin() + cellCount,
                            [&expected](const Cell& cell) {
             return cell.formulaEventPhrase && cell.formulaOrigin.sourceId == expected.sourceId &&

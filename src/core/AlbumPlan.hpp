@@ -92,6 +92,7 @@ struct AlbumPlan {
 
 // Stable plan generation; fails without changing destination on invalid input.
 bool makeAlbumPlan(const AlbumPlanRequest& request, AlbumPlan& destination);
+double albumTrackDurationSeconds(const AlbumTrackPlan& track) noexcept;
 bool generateAlbumTrack(const AlbumPlan& plan, int trackIndex, Song& destination);
 bool albumTrackMatchesProject(const AlbumTrackPlan& track, const Song& song);
 
