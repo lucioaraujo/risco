@@ -6573,6 +6573,10 @@ private:
                 auto color = plan.generatorVersion >= 6
                     ? risco::seedTrackSeedPresetV6(plan.seed)
                     : risco::seedTrackSeedPresetV3(plan.seed);
+                if (plan.palette == risco::SeedTrackPalette::resonant)
+                    color.timbreMode = 0;
+                else if (plan.palette == risco::SeedTrackPalette::chip)
+                    color.timbreMode = 2;
                 if (plan.harmonicHomeScale >= 0) {
                     color.scale = static_cast<risco::FormulaScalePreset>(plan.harmonicHomeScale);
                     color.tonic = plan.harmonicTonic;
