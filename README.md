@@ -40,6 +40,9 @@ seeds, so a shared album profile does not force a repeating sequence of the
 same few arrangements. The reviews show the selected musical color before
 files are created. The seed and versioned recipe preserve reproducibility;
 users can still edit the available composition parameters before generation.
+Generator V4 additionally guarantees that a text or drawing motif's chosen
+return voice is present in the return section, while V3 recipes keep their
+previous arrangement masks for exact regeneration.
 
 ## Generative albums
 
@@ -58,7 +61,8 @@ return; high surprise also reverses the attack order. The opening remains the
 original motif. The **Retorno do motivo** choice defaults to Automatic, or can
 be set manually to Literal, Mirror, or Mirror + retrograde independently of
 surprise. Generator V3 applies the expanded seed-led grammar to new tracks;
-older V1 and V2 tracks retain their original behavior.
+V4 also guarantees the motif's return voice in the arrangement. Older V1–V3
+tracks retain their original behavior.
 
 The album planner creates up to 12 independent `.risco` projects from a
 numeric root seed, the current text or the current drawing. A text or drawing
@@ -73,10 +77,12 @@ tonic, scale, meter and bit depth. For non-original profiles, it lists the
 generated pulse, palette and surprise level before files are created.
 
 The `album.risco-manifest` records the plan and project/render checkpoints.
-Manifest V7 records V3's per-track generation choices and works with numeric,
-text and drawing seeds. Manifest V6 marks earlier text- and drawing-based
-albums whose returns develop by surprise level; V5 preserves the earlier
-literal motif return. Numeric albums made by earlier versions use V1 to V4.
+Manifest V8 records V4's per-track generation choices; V7 records V3.
+Manifests V6 and earlier retain their previous behavior. V7 and V8 work with
+numeric, text and drawing seeds. Manifest V6 marks earlier text- and
+drawing-based albums whose returns develop by surprise level; V5 preserves the
+earlier literal motif return. Numeric albums made by earlier versions use V1
+to V4.
 Choose **Resume
 projects** in the Album menu and open the album folder to continue generation
 from its manifest. WAV rendering can be resumed from the same folder.

@@ -186,10 +186,11 @@ bool saveAlbumManifest(std::ostream& out, const AlbumManifest& manifest) {
     const bool byParts = manifest.plan.request.arrangeByParts;
     const auto& source = manifest.plan.request.source;
     const bool withSource = source.material != SeedTrackMaterial::none;
-    const bool generatorV3 = manifest.plan.request.generatorVersion >= 3;
-    const bool perTrackProfiles = withSource || byParts || hasTrackOverrides || generatorV3;
+    const bool seededGenerator = manifest.plan.request.generatorVersion >= 3;
+    const bool generatorV4 = manifest.plan.request.generatorVersion >= 4;
+    const bool perTrackProfiles = withSource || byParts || hasTrackOverrides || seededGenerator;
     const bool detailed = manifest.plan.request.profile != AlbumMusicProfile::original || perTrackProfiles;
-    const unsigned version = manifest.plan.request.generatorVersion >= 3 ? AlbumManifest::schemaVersion :
+    const unsigned version = generatorV4 ? AlbumManifest::schemaVersion : seededGenerator ? 7u :
         withSource ? (manifest.plan.request.generatorVersion >= 2 ? 6u : 5u) :
         (byParts ? 4u : (perTrackProfiles ? 3u : (detailed ? 2u : 1u)));
     out.imbue(std::locale::classic());
@@ -204,8 +205,8 @@ bool saveAlbumManifest(std::ostream& out, const AlbumManifest& manifest) {
         for (int index = 0; index < manifest.count; ++index)
             out << ' ' << static_cast<unsigned>(manifest.plan.request.trackProfiles[static_cast<size_t>(index)]);
     }
-    if (byParts || withSource || generatorV3) out << (byParts ? " parts" : " continuous");
-    if (withSource || generatorV3) {
+    if (byParts || withSource || seededGenerator) out << (byParts ? " parts" : " continuous");
+    if (withSource || seededGenerator) {
         out << ' ' << static_cast<unsigned>(source.material) << ' ' << source.fingerprint
             << ' ' << static_cast<unsigned>(source.cue) << ' ' << source.motif.count;
         for (int i = 0; i < source.motif.count; ++i) {
@@ -227,7 +228,7 @@ bool saveAlbumManifest(std::ostream& out, const AlbumManifest& manifest) {
                 << ' ' << static_cast<unsigned>(item.plan.pulse) << ' '
                 << static_cast<unsigned>(item.plan.palette);
         }
-        if (withSource || generatorV3) out << ' ' << static_cast<unsigned>(item.plan.cue) << ' ' << item.plan.motifStem;
+        if (withSource || seededGenerator) out << ' ' << static_cast<unsigned>(item.plan.cue) << ' ' << item.plan.motifStem;
         if (version >= 6) out << ' ' << item.plan.generatorVersion;
         out << '\n';
     }
@@ -238,9 +239,11 @@ bool loadAlbumManifest(std::istream& in, AlbumManifest& manifest) {
     std::string line;
     if (!readLine(in, line, 32)) return false;
     const bool generatorV3 = line == "RISCO_ALBUM_V7";
-    const bool withSource = line == "RISCO_ALBUM_V5" || line == "RISCO_ALBUM_V6" || generatorV3;
+    const bool generatorV4 = line == "RISCO_ALBUM_V8";
+    const bool seededGenerator = generatorV3 || generatorV4;
+    const bool withSource = line == "RISCO_ALBUM_V5" || line == "RISCO_ALBUM_V6" || seededGenerator;
     const bool generatorV2 = line == "RISCO_ALBUM_V6";
-    bool byParts = line == "RISCO_ALBUM_V4" || line == "RISCO_ALBUM_V6" || generatorV3;
+    bool byParts = line == "RISCO_ALBUM_V4" || line == "RISCO_ALBUM_V6" || seededGenerator;
     const bool perTrackProfiles = withSource || byParts || line == "RISCO_ALBUM_V3";
     const bool detailed = perTrackProfiles || line == "RISCO_ALBUM_V2";
     if ((!detailed && line != "RISCO_ALBUM_V1") ||
@@ -303,7 +306,7 @@ bool loadAlbumManifest(std::istream& in, AlbumManifest& manifest) {
     candidate.plan.request.trackCount = count;
     candidate.plan.request.contour = static_cast<AlbumTempoContour>(contour);
     candidate.plan.request.arrangeByParts = byParts;
-    candidate.plan.request.generatorVersion = generatorV3 ? 3 : generatorV2 ? 2 : 1;
+    candidate.plan.request.generatorVersion = generatorV4 ? 4 : generatorV3 ? 3 : generatorV2 ? 2 : 1;
     if (!makeAlbumPlan(candidate.plan.request, candidate.plan) || candidate.plan.count != count)
         return false;
 
@@ -337,9 +340,10 @@ bool loadAlbumManifest(std::istream& in, AlbumManifest& manifest) {
             item.plan.cue = static_cast<SeedTrackCue>(cue);
             item.plan.generatorVersion = candidate.plan.request.generatorVersion;
         }
-        if (generatorV2 || generatorV3) {
+        if (generatorV2 || seededGenerator) {
             int generatorVersion = 0;
-            if (!(trackLine >> generatorVersion) || generatorVersion != (generatorV3 ? 3 : 2)) return false;
+            const int expectedVersion = generatorV4 ? 4 : generatorV3 ? 3 : 2;
+            if (!(trackLine >> generatorVersion) || generatorVersion != expectedVersion) return false;
             item.plan.generatorVersion = generatorVersion;
         }
         if (!complete(trackLine)) return false;

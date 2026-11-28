@@ -480,6 +480,12 @@ std::array<SeedTrackPart, seedTrackPartCount> seedTrackParts(
         developmentChannels = developmentMasks[(arrangement >> 9u) % std::size(developmentMasks)];
         breakChannels = breakMasks[(arrangement >> 14u) % std::size(breakMasks)];
         returnChannels = returnMasks[(arrangement >> 19u) % std::size(returnMasks)];
+        if (options.generatorVersion >= 4 && options.motifStem >= 0) {
+            const int returnStem = options.motifReturnStem >= 0
+                ? options.motifReturnStem : options.motifStem;
+            if (returnStem >= 0 && returnStem < Song::stemCount)
+                returnChannels |= 1u << returnStem;
+        }
         endingChannels = endingMasks[(arrangement >> 24u) % std::size(endingMasks)];
         const int maxIntro = std::max(1, blocks / 3);
         int introBlocks = 1 + int((arrangement >> 29u) % std::uint64_t(maxIntro));
@@ -557,14 +563,15 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
     if (first.sourceId != "risco.track.seed.v4" && first.sourceId != "risco.track.seed.v5" &&
         first.sourceId != "risco.track.seed.v6" && first.sourceId != "risco.track.seed.v7" &&
         first.sourceId != "risco.track.seed.v8" && first.sourceId != "risco.track.seed.v9" &&
-        first.sourceId != "risco.track.seed.v10") return false;
+        first.sourceId != "risco.track.seed.v10" && first.sourceId != "risco.track.seed.v11") return false;
     for (int i = 0; i < song.cellCount; ++i) {
         const auto& origin = song.bank[static_cast<std::size_t>(i)].formulaOrigin;
         if (origin.sourceId != first.sourceId || origin.source != first.source) return false;
     }
     SeedTrackOptions options;
     options.bpm = song.bpm;
-    options.generatorVersion = first.sourceId == "risco.track.seed.v10" ? 3 :
+    options.generatorVersion = first.sourceId == "risco.track.seed.v11" ? 4 :
+                               first.sourceId == "risco.track.seed.v10" ? 3 :
                                first.sourceId == "risco.track.seed.v8" ||
                                first.sourceId == "risco.track.seed.v9" ? 2 : 1;
     std::vector<std::string_view> fields;
@@ -605,7 +612,7 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
             if (hasPalette) options.palette = static_cast<SeedTrackPalette>(value);
         } else if (field.rfind("generator: ", 0) == 0) {
             hasGeneratorVersion = integer(field.substr(11), options.generatorVersion) &&
-                                  (options.generatorVersion == 2 || options.generatorVersion == 3);
+                                  (options.generatorVersion >= 2 && options.generatorVersion <= 4);
         } else if (field.rfind("motif-return-mode: ", 0) == 0) {
             hasMotifReturn = integer(field.substr(19), value) && value >= 1 && value <= 3;
             if (hasMotifReturn) options.motifReturn = static_cast<SeedTrackMotifReturn>(value);
@@ -670,9 +677,9 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
         options.surprise < 0 || options.surprise > 2 || options.durationBars < seedTrackMinBars ||
         options.durationBars > seedTrackMaxBars || options.durationBars % 4 != 0 ||
         (options.motif.count > 0 && !validSeedTrackMotif(options.motif)) ||
-        (options.generatorVersion < 1 || options.generatorVersion > 3 ||
+        (options.generatorVersion < 1 || options.generatorVersion > 4 ||
          ((first.sourceId == "risco.track.seed.v8" || first.sourceId == "risco.track.seed.v9" ||
-           first.sourceId == "risco.track.seed.v10") &&
+           first.sourceId == "risco.track.seed.v10" || first.sourceId == "risco.track.seed.v11") &&
           !hasGeneratorVersion) ||
          (first.sourceId == "risco.track.seed.v9" && !hasMotifReturn) ||
          ((first.sourceId == "risco.track.seed.v6" || first.sourceId == "risco.track.seed.v7") &&
@@ -790,7 +797,8 @@ FormulaOrigin seedTrackOrigin(const SeedTrackOptions& options) {
     }
     const bool extended = edited && std::any_of(options.partEdits.begin(), options.partEdits.end(),
         [](const SeedTrackPartEdit& part) { return part.dynamics == SeedTrackPartDynamics::arch; });
-    const auto* sourceId = options.generatorVersion >= 3 ? "risco.track.seed.v10" :
+    const auto* sourceId = options.generatorVersion >= 4 ? "risco.track.seed.v11" :
+        options.generatorVersion >= 3 ? "risco.track.seed.v10" :
         options.generatorVersion >= 2 && options.motifReturn != SeedTrackMotifReturn::automatic
         ? "risco.track.seed.v9" : options.generatorVersion >= 2 ? "risco.track.seed.v8" :
         extended ? "risco.track.seed.v7" : edited ? "risco.track.seed.v6" :
@@ -824,7 +832,7 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
         (options.motif.count == 0 ? (options.motifStem != -1 || options.motifReturnStem != -1) :
          (!isMotifStem(options.motifStem) ||
           (options.motifReturnStem != -1 && !isMotifStem(options.motifReturnStem)))) ||
-        options.generatorVersion < 1 || options.generatorVersion > 3 ||
+        options.generatorVersion < 1 || options.generatorVersion > 4 ||
         options.motifReturn < SeedTrackMotifReturn::automatic ||
         options.motifReturn > SeedTrackMotifReturn::mirrorRetrograde ||
         (options.bpm != 0.0 && (!std::isfinite(options.bpm) || options.bpm < 40.0 || options.bpm > 240.0)))
