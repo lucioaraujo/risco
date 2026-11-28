@@ -6484,7 +6484,7 @@ private:
                 request.profile = static_cast<risco::AlbumMusicProfile>(profileId - 1);
                 request.arrangeByParts = arrangementId == 1;
                 request.source = sources[static_cast<std::size_t>(sourceId - 1)];
-                request.generatorVersion = 6;
+                request.generatorVersion = 7;
                 if (!parseAlbumTrackProfiles(trackProfilesText, request.trackCount, request.trackProfiles)) {
                     safeThis->status.setText(safeThis->uiText(
                         "Perfis inválidos. Use uma sequência O, R, C ou - (por exemplo: C,R,-,O).",
@@ -6570,9 +6570,13 @@ private:
                 uiText(" compassos · ", " bars · ", " mesures · ", " compases · ") +
                 forms[static_cast<int>(plan.form)];
             if (plan.generatorVersion >= 3) {
-                const auto color = plan.generatorVersion >= 6
+                auto color = plan.generatorVersion >= 6
                     ? risco::seedTrackSeedPresetV6(plan.seed)
                     : risco::seedTrackSeedPresetV3(plan.seed);
+                if (plan.harmonicHomeScale >= 0) {
+                    color.scale = static_cast<risco::FormulaScalePreset>(plan.harmonicHomeScale);
+                    color.tonic = plan.harmonicTonic;
+                }
                 const auto meter = color.compoundSixEight ? juce::String("6/8")
                     : juce::String(color.beatsPerBar) + "/4";
                 summary += utf8(" · ") + utf8(risco::pitchClassName(color.tonic)) + " " +

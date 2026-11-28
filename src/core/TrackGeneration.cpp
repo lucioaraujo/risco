@@ -42,7 +42,8 @@ struct SeededScale {
 };
 SeededScale seededScale(std::uint64_t seed, int section) noexcept;
 SeededScale seededScaleForVersion(std::uint64_t seed, int section,
-                                  int generatorVersion, int surprise) noexcept;
+                                  int generatorVersion, int surprise,
+                                  int harmonicHomeScale = -1, int harmonicTonic = -1) noexcept;
 
 Sequence voiceMotif(const SeedTrackMotif& motif, const Sequence& accompaniment,
                     int stem, double bpm) noexcept {
@@ -163,9 +164,11 @@ Sequence rhythmSequence(const Sequence& source, double bpm, int bars,
 }
 
 void applySeededScaleAndContour(Sequence& events, std::uint64_t seed,
-                                int section, int generatorVersion, int surprise) noexcept {
+                                int section, int generatorVersion, int surprise,
+                                int harmonicHomeScale, int harmonicTonic) noexcept {
     if (generatorVersion < 3 || events.count <= 0) return;
-    const auto color = seededScaleForVersion(seed, section, generatorVersion, surprise);
+    const auto color = seededScaleForVersion(seed, section, generatorVersion, surprise,
+                                              harmonicHomeScale, harmonicTonic);
     const auto scale = makeFormulaScale(color.preset);
     const auto tonic = color.tonic;
     const auto gesture = mixSeed(seed ^ (0x4745535455524503ULL + std::uint64_t(section)));
@@ -261,21 +264,27 @@ SeededScale seededScale(std::uint64_t seed, int section) noexcept {
 }
 
 SeededScale seededScaleForVersion(std::uint64_t seed, int section,
-                                  int generatorVersion, int surprise) noexcept {
+                                  int generatorVersion, int surprise,
+                                  int harmonicHomeScale, int harmonicTonic) noexcept {
     if (generatorVersion < 5) return seededScale(seed, section);
-    const auto home = seedTrackSeedPresetV3(seed);
+    const auto home = harmonicHomeScale >= 0 && harmonicTonic >= 0
+        ? SeededScale{static_cast<FormulaScalePreset>(harmonicHomeScale), harmonicTonic}
+        : [&seed] {
+            const auto color = seedTrackSeedPresetV3(seed);
+            return SeededScale{color.scale, color.tonic};
+        }();
     if (section <= 0 || section >= 3 ||
         (section == 1 && surprise < 2) || (section == 2 && surprise < 1))
-        return {home.scale, home.tonic};
+        return {home.preset, home.tonic};
 
-    const auto homeIndex = static_cast<unsigned>(home.scale);
-    const auto family = makeFormulaScale(home.scale).family;
+    const auto homeIndex = static_cast<unsigned>(home.preset);
+    const auto family = makeFormulaScale(home.preset).family;
     constexpr unsigned familyStart[] = {0u, 12u, 18u, 20u};
     constexpr unsigned familySize[] = {12u, 6u, 2u, 7u};
     const auto boundedFamily = std::min<unsigned>(family, 3u);
     const auto start = familyStart[boundedFamily];
     const auto count = familySize[boundedFamily];
-    if (count <= 1) return {home.scale, home.tonic};
+    if (count <= 1) return {home.preset, home.tonic};
     const auto pitchMask = [](FormulaScalePreset preset) noexcept {
         const auto scale = makeFormulaScale(preset);
         unsigned mask = 0;
@@ -291,7 +300,7 @@ SeededScale seededScaleForVersion(std::uint64_t seed, int section,
         while (bits != 0) { countBits += bits & 1u; bits >>= 1u; }
         return countBits;
     };
-    const auto homeMask = pitchMask(home.scale);
+    const auto homeMask = pitchMask(home.preset);
     unsigned closest = 32;
     for (unsigned local = 0; local < count; ++local) {
         const unsigned index = start + local;
@@ -309,7 +318,7 @@ SeededScale seededScaleForVersion(std::uint64_t seed, int section,
         if (gap <= closest + tension && candidateCount < candidates.size())
             candidates[candidateCount++] = index;
     }
-    if (candidateCount == 0) return {home.scale, home.tonic};
+    if (candidateCount == 0) return {home.preset, home.tonic};
     const auto pick = mixSeed(seed ^ (0x4841524d4f4e5905ULL +
         std::uint64_t(section) * 0x9e3779b97f4a7c15ULL) ^ std::uint64_t(surprise));
     return {static_cast<FormulaScalePreset>(candidates[pick % candidateCount]), home.tonic};
@@ -627,14 +636,16 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
         first.sourceId != "risco.track.seed.v6" && first.sourceId != "risco.track.seed.v7" &&
         first.sourceId != "risco.track.seed.v8" && first.sourceId != "risco.track.seed.v9" &&
         first.sourceId != "risco.track.seed.v10" && first.sourceId != "risco.track.seed.v11" &&
-        first.sourceId != "risco.track.seed.v12" && first.sourceId != "risco.track.seed.v13") return false;
+        first.sourceId != "risco.track.seed.v12" && first.sourceId != "risco.track.seed.v13" &&
+        first.sourceId != "risco.track.seed.v14") return false;
     for (int i = 0; i < song.cellCount; ++i) {
         const auto& origin = song.bank[static_cast<std::size_t>(i)].formulaOrigin;
         if (origin.sourceId != first.sourceId || origin.source != first.source) return false;
     }
     SeedTrackOptions options;
     options.bpm = song.bpm;
-    options.generatorVersion = first.sourceId == "risco.track.seed.v13" ? 6 :
+    options.generatorVersion = first.sourceId == "risco.track.seed.v14" ? 7 :
+                               first.sourceId == "risco.track.seed.v13" ? 6 :
                                first.sourceId == "risco.track.seed.v12" ? 5 :
                                first.sourceId == "risco.track.seed.v11" ? 4 :
                                first.sourceId == "risco.track.seed.v10" ? 3 :
@@ -657,7 +668,7 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
         return !value.empty() && parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size();
     };
     bool hasForm = false, hasSurprise = false, hasDuration = false, hasPulse = false, hasPalette = false;
-    bool hasGeneratorVersion = false, hasMotifReturn = false;
+    bool hasGeneratorVersion = false, hasMotifReturn = false, hasAlbumHarmony = false;
     for (const auto field : fields) {
         int value = 0;
         if (field.rfind("Form: ", 0) == 0) {
@@ -678,7 +689,14 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
             if (hasPalette) options.palette = static_cast<SeedTrackPalette>(value);
         } else if (field.rfind("generator: ", 0) == 0) {
             hasGeneratorVersion = integer(field.substr(11), options.generatorVersion) &&
-                                  (options.generatorVersion >= 2 && options.generatorVersion <= 6);
+                                  (options.generatorVersion >= 2 && options.generatorVersion <= 7);
+        } else if (field.rfind("album-harmony: ", 0) == 0) {
+            std::istringstream input(std::string(field.substr(15)));
+            hasAlbumHarmony = bool(input >> options.harmonicHomeScale >> options.harmonicTonic) &&
+                options.harmonicHomeScale >= 0 && options.harmonicHomeScale < 27 &&
+                options.harmonicTonic >= 0 && options.harmonicTonic < 12;
+            input >> std::ws;
+            if (!hasAlbumHarmony || !input.eof()) return false;
         } else if (field.rfind("motif-return-mode: ", 0) == 0) {
             hasMotifReturn = integer(field.substr(19), value) && value >= 1 && value <= 3;
             if (hasMotifReturn) options.motifReturn = static_cast<SeedTrackMotifReturn>(value);
@@ -743,11 +761,13 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
         options.surprise < 0 || options.surprise > 2 || options.durationBars < seedTrackMinBars ||
         options.durationBars > seedTrackMaxBars || options.durationBars % 4 != 0 ||
         (options.motif.count > 0 && !validSeedTrackMotif(options.motif)) ||
-        (options.generatorVersion < 1 || options.generatorVersion > 6 ||
+        (options.generatorVersion < 1 || options.generatorVersion > 7 ||
          ((first.sourceId == "risco.track.seed.v8" || first.sourceId == "risco.track.seed.v9" ||
            first.sourceId == "risco.track.seed.v10" || first.sourceId == "risco.track.seed.v11" ||
-           first.sourceId == "risco.track.seed.v12" || first.sourceId == "risco.track.seed.v13") &&
+           first.sourceId == "risco.track.seed.v12" || first.sourceId == "risco.track.seed.v13" ||
+           first.sourceId == "risco.track.seed.v14") &&
           !hasGeneratorVersion) ||
+         ((first.sourceId == "risco.track.seed.v14") != hasAlbumHarmony) ||
          (first.sourceId == "risco.track.seed.v9" && !hasMotifReturn) ||
          ((first.sourceId == "risco.track.seed.v6" || first.sourceId == "risco.track.seed.v7") &&
          std::none_of(options.partEdits.begin(), options.partEdits.end(),
@@ -841,6 +861,9 @@ FormulaOrigin seedTrackOrigin(const SeedTrackOptions& options) {
         if (options.motifReturnStem >= 0)
             description += "; motif-return: " + std::to_string(options.motifReturnStem);
     }
+    if (options.harmonicHomeScale >= 0)
+        description += "; album-harmony: " + std::to_string(options.harmonicHomeScale) +
+                       " " + std::to_string(options.harmonicTonic);
     if (options.generatorVersion >= 2) description += "; generator: " + std::to_string(options.generatorVersion);
     if (options.motifReturn != SeedTrackMotifReturn::automatic)
         description += "; motif-return-mode: " + std::to_string(static_cast<int>(options.motifReturn));
@@ -864,7 +887,8 @@ FormulaOrigin seedTrackOrigin(const SeedTrackOptions& options) {
     }
     const bool extended = edited && std::any_of(options.partEdits.begin(), options.partEdits.end(),
         [](const SeedTrackPartEdit& part) { return part.dynamics == SeedTrackPartDynamics::arch; });
-    const auto* sourceId = options.generatorVersion >= 6 ? "risco.track.seed.v13" :
+    const auto* sourceId = options.generatorVersion >= 7 ? "risco.track.seed.v14" :
+        options.generatorVersion >= 6 ? "risco.track.seed.v13" :
         options.generatorVersion >= 5 ? "risco.track.seed.v12" :
         options.generatorVersion >= 4 ? "risco.track.seed.v11" :
         options.generatorVersion >= 3 ? "risco.track.seed.v10" :
@@ -901,7 +925,11 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
         (options.motif.count == 0 ? (options.motifStem != -1 || options.motifReturnStem != -1) :
          (!isMotifStem(options.motifStem) ||
           (options.motifReturnStem != -1 && !isMotifStem(options.motifReturnStem)))) ||
-        options.generatorVersion < 1 || options.generatorVersion > 6 ||
+        options.generatorVersion < 1 || options.generatorVersion > 7 ||
+        (options.generatorVersion >= 7
+            ? (options.harmonicHomeScale < 0 || options.harmonicHomeScale >= 27 ||
+               options.harmonicTonic < 0 || options.harmonicTonic >= 12)
+            : (options.harmonicHomeScale != -1 || options.harmonicTonic != -1)) ||
         options.motifReturn < SeedTrackMotifReturn::automatic ||
         options.motifReturn > SeedTrackMotifReturn::mirrorRetrograde ||
         (options.bpm != 0.0 && (!std::isfinite(options.bpm) || options.bpm < 40.0 || options.bpm > 240.0)))
@@ -1010,7 +1038,8 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
             }
             if (expanded && !opensMotif && !returnsMotif)
                 applySeededScaleAndContour(events, seed, section,
-                    options.generatorVersion, options.surprise);
+                    options.generatorVersion, options.surprise,
+                    options.harmonicHomeScale, options.harmonicTonic);
             if (shaped && roleIndex < int(voiceRoles.size()))
                 shapeTrackRole(events, voiceRoles[static_cast<size_t>(roleIndex)], section, ending, blockSeed, options);
             if (shaped && roleIndex == 3)
@@ -1052,7 +1081,8 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
             const auto label = std::string(names[static_cast<size_t>(roleIndex)]) + " " +
                                std::to_string(block + 1);
             const auto color = expanded
-                ? seededScaleForVersion(seed, section, options.generatorVersion, options.surprise)
+                ? seededScaleForVersion(seed, section, options.generatorVersion, options.surprise,
+                                        options.harmonicHomeScale, options.harmonicTonic)
                 : SeededScale{};
             const auto cellId = storeFormulaEventCell(candidate, "0", label,
                 waveformFor(events, thumbnailMode), events, color.preset,

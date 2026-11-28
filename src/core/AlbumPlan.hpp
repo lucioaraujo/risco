@@ -69,6 +69,8 @@ struct AlbumTrackPlan {
     SeedTrackCue cue = SeedTrackCue::none;
     int motifStem = -1;
     int generatorVersion = 1;
+    int harmonicHomeScale = -1;
+    int harmonicTonic = -1;
     friend bool operator==(const AlbumTrackPlan& left, const AlbumTrackPlan& right) noexcept {
         return left.seed == right.seed && left.bpm == right.bpm &&
                left.durationBars == right.durationBars && left.form == right.form &&
@@ -76,7 +78,9 @@ struct AlbumTrackPlan {
                left.palette == right.palette && left.profile == right.profile &&
                left.arrangeByParts == right.arrangeByParts && left.source == right.source &&
                left.cue == right.cue && left.motifStem == right.motifStem &&
-               left.generatorVersion == right.generatorVersion;
+               left.generatorVersion == right.generatorVersion &&
+               left.harmonicHomeScale == right.harmonicHomeScale &&
+               left.harmonicTonic == right.harmonicTonic;
     }
     friend bool operator!=(const AlbumTrackPlan& left, const AlbumTrackPlan& right) noexcept {
         return !(left == right);

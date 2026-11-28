@@ -188,11 +188,13 @@ bool saveAlbumManifest(std::ostream& out, const AlbumManifest& manifest) {
     const bool withSource = source.material != SeedTrackMaterial::none;
     const bool seededGenerator = manifest.plan.request.generatorVersion >= 3;
     const bool generatorV6 = manifest.plan.request.generatorVersion >= 6;
+    const bool generatorV7 = manifest.plan.request.generatorVersion >= 7;
     const bool generatorV5 = manifest.plan.request.generatorVersion == 5;
     const bool generatorV4 = manifest.plan.request.generatorVersion == 4;
     const bool perTrackProfiles = withSource || byParts || hasTrackOverrides || seededGenerator;
     const bool detailed = manifest.plan.request.profile != AlbumMusicProfile::original || perTrackProfiles;
-    const unsigned version = generatorV6 ? AlbumManifest::schemaVersion :
+    const unsigned version = generatorV7 ? AlbumManifest::schemaVersion :
+        generatorV6 ? 10u :
         generatorV5 ? 9u : generatorV4 ? 8u : seededGenerator ? 7u :
         withSource ? (manifest.plan.request.generatorVersion >= 2 ? 6u : 5u) :
         (byParts ? 4u : (perTrackProfiles ? 3u : (detailed ? 2u : 1u)));
@@ -233,6 +235,7 @@ bool saveAlbumManifest(std::ostream& out, const AlbumManifest& manifest) {
         }
         if (withSource || seededGenerator) out << ' ' << static_cast<unsigned>(item.plan.cue) << ' ' << item.plan.motifStem;
         if (version >= 6) out << ' ' << item.plan.generatorVersion;
+        if (version >= 11) out << ' ' << item.plan.harmonicHomeScale << ' ' << item.plan.harmonicTonic;
         out << '\n';
     }
     return out.good();
@@ -245,7 +248,8 @@ bool loadAlbumManifest(std::istream& in, AlbumManifest& manifest) {
     const bool generatorV4 = line == "RISCO_ALBUM_V8";
     const bool generatorV5 = line == "RISCO_ALBUM_V9";
     const bool generatorV6 = line == "RISCO_ALBUM_V10";
-    const bool seededGenerator = generatorV3 || generatorV4 || generatorV5 || generatorV6;
+    const bool generatorV7 = line == "RISCO_ALBUM_V11";
+    const bool seededGenerator = generatorV3 || generatorV4 || generatorV5 || generatorV6 || generatorV7;
     const bool withSource = line == "RISCO_ALBUM_V5" || line == "RISCO_ALBUM_V6" || seededGenerator;
     const bool generatorV2 = line == "RISCO_ALBUM_V6";
     bool byParts = line == "RISCO_ALBUM_V4" || line == "RISCO_ALBUM_V6" || seededGenerator;
@@ -311,7 +315,7 @@ bool loadAlbumManifest(std::istream& in, AlbumManifest& manifest) {
     candidate.plan.request.trackCount = count;
     candidate.plan.request.contour = static_cast<AlbumTempoContour>(contour);
     candidate.plan.request.arrangeByParts = byParts;
-    candidate.plan.request.generatorVersion = generatorV6 ? 6 : generatorV5 ? 5 :
+    candidate.plan.request.generatorVersion = generatorV7 ? 7 : generatorV6 ? 6 : generatorV5 ? 5 :
         generatorV4 ? 4 : generatorV3 ? 3 : generatorV2 ? 2 : 1;
     if (!makeAlbumPlan(candidate.plan.request, candidate.plan) || candidate.plan.count != count)
         return false;
@@ -348,10 +352,15 @@ bool loadAlbumManifest(std::istream& in, AlbumManifest& manifest) {
         }
         if (generatorV2 || seededGenerator) {
             int generatorVersion = 0;
-            const int expectedVersion = generatorV6 ? 6 : generatorV5 ? 5 :
+            const int expectedVersion = generatorV7 ? 7 : generatorV6 ? 6 : generatorV5 ? 5 :
                 generatorV4 ? 4 : generatorV3 ? 3 : 2;
             if (!(trackLine >> generatorVersion) || generatorVersion != expectedVersion) return false;
             item.plan.generatorVersion = generatorVersion;
+        }
+        if (generatorV7) {
+            if (!(trackLine >> item.plan.harmonicHomeScale >> item.plan.harmonicTonic) ||
+                item.plan.harmonicHomeScale < 0 || item.plan.harmonicHomeScale >= 27 ||
+                item.plan.harmonicTonic < 0 || item.plan.harmonicTonic >= 12) return false;
         }
         if (!complete(trackLine)) return false;
         item.plan.durationBars = bars;

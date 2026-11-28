@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Lúcio de Araújo
 #include "AlbumPlan.hpp"
+#include "FormulaScaleMachine.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -23,7 +24,57 @@ SeedTrackOptions trackOptions(const AlbumTrackPlan& track) {
     options.motif = track.source.motif;
     options.motifStem = track.motifStem;
     options.generatorVersion = track.generatorVersion;
+    options.harmonicHomeScale = track.harmonicHomeScale;
+    options.harmonicTonic = track.harmonicTonic;
     return options;
+}
+
+FormulaScalePreset albumScaleForTrack(const AlbumPlanRequest& request,
+                                      const AlbumTrackPlan& track, int index) noexcept {
+    const auto anchor = seedTrackSeedPresetV3(request.seed);
+    if (index == 0 || index == request.trackCount - 1) return anchor.scale;
+    const auto family = makeFormulaScale(anchor.scale).family;
+    constexpr unsigned familyStart[] = {0u, 12u, 18u, 20u};
+    constexpr unsigned familySize[] = {12u, 6u, 2u, 7u};
+    const auto boundedFamily = std::min<unsigned>(family, 3u);
+    const auto start = familyStart[boundedFamily];
+    const auto count = familySize[boundedFamily];
+    const auto pitchMask = [](FormulaScalePreset preset) noexcept {
+        const auto scale = makeFormulaScale(preset);
+        unsigned mask = 0;
+        for (int degree = 0; degree < scale.degreeCount; ++degree) {
+            const auto semitone = static_cast<unsigned>(std::lround(
+                scale.degreesCents[static_cast<std::size_t>(degree)] / 100.0)) % 12u;
+            mask |= 1u << semitone;
+        }
+        return mask;
+    };
+    const auto distance = [](unsigned left, unsigned right) noexcept {
+        unsigned bits = left ^ right, countBits = 0;
+        while (bits != 0) { countBits += bits & 1u; bits >>= 1u; }
+        return countBits;
+    };
+    const auto homeMask = pitchMask(anchor.scale);
+    unsigned closest = 32;
+    for (unsigned local = 0; local < count; ++local) {
+        const auto candidate = start + local;
+        if (candidate != static_cast<unsigned>(anchor.scale))
+            closest = std::min(closest, distance(homeMask,
+                pitchMask(static_cast<FormulaScalePreset>(candidate))));
+    }
+    const unsigned tension = track.profile == AlbumMusicProfile::contrasting ? 2u : 0u;
+    std::array<unsigned, 12> candidates{};
+    unsigned candidateCount = 0;
+    for (unsigned local = 0; local < count; ++local) {
+        const auto candidate = start + local;
+        if (candidate == static_cast<unsigned>(anchor.scale)) continue;
+        if (distance(homeMask, pitchMask(static_cast<FormulaScalePreset>(candidate))) <= closest + tension)
+            candidates[candidateCount++] = candidate;
+    }
+    if (candidateCount == 0) return anchor.scale;
+    const auto offset = static_cast<unsigned>(mix(request.seed ^ 0x414c42554d484152ULL) % candidateCount);
+    const auto choice = (offset + static_cast<unsigned>(index - 1)) % candidateCount;
+    return static_cast<FormulaScalePreset>(candidates[choice]);
 }
 
 bool validSource(const AlbumSource& source) noexcept {
@@ -92,7 +143,7 @@ bool makeAlbumPlan(const AlbumPlanRequest& request, AlbumPlan& destination) {
         !std::isfinite(request.tempoSpread) || request.tempoSpread < 0.0 || request.tempoSpread > 40.0 ||
         static_cast<unsigned>(request.contour) > static_cast<unsigned>(AlbumTempoContour::arc) ||
         request.profile > AlbumMusicProfile::contrasting || !validSource(request.source)) return false;
-    if (request.generatorVersion < 1 || request.generatorVersion > 6 ||
+    if (request.generatorVersion < 1 || request.generatorVersion > 7 ||
         (request.source.material == SeedTrackMaterial::none && request.generatorVersion == 2)) return false;
     for (int index = 0; index < AlbumPlan::maxTracks; ++index) {
         const auto profile = request.trackProfiles[static_cast<size_t>(index)];
@@ -138,6 +189,10 @@ bool makeAlbumPlan(const AlbumPlanRequest& request, AlbumPlan& destination) {
         track.arrangeByParts = request.arrangeByParts;
         planTrackMusic(request, index, track);
         planTrackSource(request, index, track);
+        if (request.generatorVersion >= 7) {
+            track.harmonicHomeScale = static_cast<int>(albumScaleForTrack(request, track, index));
+            track.harmonicTonic = seedTrackSeedPresetV3(request.seed).tonic;
+        }
     }
     destination = candidate;
     return true;
