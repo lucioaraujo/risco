@@ -67,9 +67,12 @@ when the project still matches its recorded recipe. The text source can prompt a
 before the return and the drawing can shape the development's dynamics. A
 motif from the source starts in one channel and returns in another. Use **New
 seed** and **Swap A/B** in the review to compare two proposals with the same
-motif. In generation V2, medium surprise mirrors the motif's intervals on its
-return; high surprise also reverses the attack order. The opening remains the
-original motif. The **Retorno do motivo** choice defaults to Automatic, or can
+motif. When saving with a comparison available, **Save A/B** stores both
+proposals as named versions in the same `.risco` project. Reopen the project
+and use its version tree to switch between A and B. In generation V2, medium
+surprise mirrors the motif's intervals on its return; high surprise also
+reverses the attack order. The opening remains the original motif. The
+**Retorno do motivo** choice defaults to Automatic, or can
 be set manually to Literal, Mirror, or Mirror + retrograde independently of
 surprise. Generator V3 applies the expanded seed-led grammar to new tracks;
 V4 guarantees the motif's return voice; V5 adds a seed-led harmonic arc; V6

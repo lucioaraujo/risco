@@ -551,10 +551,10 @@ private:
             };
             text += "\n\n" + utf8(compositionSeedTips[language]);
             static const char* seedTrackTips[4] = {
-                "FAIXA COMPLETA POR SEED — Em Salvar → Gerar faixa completa por seed, informe uma seed. Revise andamento, duração e os canais melodia, harmonia, baixo, ritmo e textura; escolha um novo arquivo .risco. A faixa só substitui a composição aberta depois de salvar e reabrir o projeto.",
-                "FULL TRACK FROM SEED — In Save → Gerar faixa completa por seed, enter a seed. Review tempo, duration and the melody, harmony, bass, rhythm and texture channels; choose a new .risco file. The track replaces the open composition only after saving and reopening the project.",
-                "MORCEAU COMPLET PAR SEED — Dans Salvar → Gerar faixa completa par seed, saisissez une seed. Vérifiez le tempo, la durée et les canaux mélodie, harmonie, basse, rythme et texture ; choisissez un nouveau fichier .risco.",
-                "PIEZA COMPLETA POR SEED — En Salvar → Gerar faixa completa por seed, introduzca una seed. Revise el tempo, la duración y los canales de melodía, armonía, bajo, ritmo y textura; elija un archivo .risco nuevo."
+                "FAIXA COMPLETA POR SEED — Em Salvar → Gerar faixa completa por seed, informe uma seed. Revise andamento, duração e os canais melodia, harmonia, baixo, ritmo e textura; escolha um novo arquivo .risco. Quando houver comparação A/B, salvar grava ambas as propostas como versões nomeadas no projeto; use a árvore de versões para alternar.",
+                "FULL TRACK FROM SEED — In Save → Gerar faixa completa por seed, enter a seed. Review tempo, duration and the melody, harmony, bass, rhythm and texture channels; choose a new .risco file. When an A/B comparison is available, Save stores both proposals as named project versions; use the version tree to switch between them.",
+                "MORCEAU COMPLET PAR SEED — Dans Salvar → Gerar faixa completa par seed, saisissez une seed. Vérifiez le tempo, la durée et les canaux mélodie, harmonie, basse, rythme et texture ; choisissez un nouveau fichier .risco. Lorsqu’une comparaison A/B existe, l’enregistrement conserve les deux propositions comme versions nommées du projet ; utilisez l’arbre des versions pour passer de l’une à l’autre.",
+                "PIEZA COMPLETA POR SEED — En Salvar → Gerar faixa completa por seed, introduzca una seed. Revise el tempo, la duración y los canales de melodía, armonía, bajo, ritmo y textura; elija un archivo .risco nuevo. Cuando haya comparación A/B, Guardar conserva ambas propuestas como versiones con nombre del proyecto; use el árbol de versiones para alternar."
             };
             text += "\n\n" + utf8(seedTrackTips[language]);
             static const char* albumTips[4] = {
@@ -7290,7 +7290,9 @@ private:
                 seedTrackPreviewPlaying.store(true, std::memory_order_relaxed);
             }
         };
-        seedTrackReviewDialog->addButton(uiText("Salvar e tocar uma vez…", "Save and play once…", "Sauver et jouer une fois…", "Guardar y tocar una vez…"), 1,
+        seedTrackReviewDialog->addButton(alternate.song
+                ? uiText("Salvar A/B e tocar…", "Save A/B and play…", "Sauver A/B et jouer…", "Guardar A/B y tocar…")
+                : uiText("Salvar e tocar uma vez…", "Save and play once…", "Sauver et jouer une fois…", "Guardar y tocar una vez…"), 1,
             juce::KeyPress(juce::KeyPress::returnKey));
         seedTrackReviewDialog->addButton(uiText("Nova seed", "New seed", "Nouvelle seed", "Nueva seed"), 2);
         if (alternate.song)
@@ -7337,14 +7339,31 @@ private:
                 safeThis->fileChooser->launchAsync(juce::FileBrowserComponent::saveMode |
                     juce::FileBrowserComponent::canSelectFiles |
                     juce::FileBrowserComponent::warnAboutOverwriting,
-                    [safeThis, candidate](const juce::FileChooser& chooser) {
+                    [safeThis, candidate, alternate](const juce::FileChooser& chooser) {
                         if (!safeThis) return;
                         if (chooser.getResult() == juce::File()) {
                             safeThis->showActivity(utf8("Gravação da faixa cancelada"));
                             return;
                         }
                         std::ostringstream output;
-                        if (!risco::saveSong(output, *candidate)) {
+                        std::vector<risco::NamedSongVersionRecord> savedTakes;
+                        int activeTake = -1;
+                        if (alternate.song) {
+                            std::ostringstream candidateSnapshot;
+                            std::ostringstream alternateSnapshot;
+                            if (!risco::saveSong(candidateSnapshot, *candidate) ||
+                                !risco::saveSong(alternateSnapshot, *alternate.song)) {
+                                safeThis->status.setText(utf8("Uma proposta A/B não passou na validação; nada foi gravado."),
+                                                         juce::dontSendNotification);
+                                return;
+                            }
+                            savedTakes.push_back({"A · seed " + std::to_string(candidate->compositionSeed),
+                                                  candidateSnapshot.str(), -1});
+                            savedTakes.push_back({"B · seed " + std::to_string(alternate.song->compositionSeed),
+                                                  alternateSnapshot.str(), -1});
+                            activeTake = 0;
+                        }
+                        if (!risco::saveSong(output, *candidate, savedTakes, activeTake)) {
                             safeThis->status.setText(utf8("A faixa gerada não passou na validação de projeto; nada foi gravado."),
                                                      juce::dontSendNotification);
                             return;
@@ -7455,7 +7474,13 @@ private:
     }
     void restoreCompositionVersion(int index) {
         if (index < 0 || index >= int(compositionVersions.size())) return;
-        if (compositionVersionSignature(song) != compositionVersionSignature(compositionVersions[static_cast<size_t>(index)].song)) {
+        const auto currentSignature = compositionVersionSignature(song);
+        const auto targetSignature = compositionVersionSignature(compositionVersions[static_cast<size_t>(index)].song);
+        const bool currentAlreadyNamed = std::any_of(compositionVersions.begin(), compositionVersions.end(),
+            [&](const CompositionVersion& version) {
+                return compositionVersionSignature(version.song) == currentSignature;
+            });
+        if (currentSignature != targetSignature && !currentAlreadyNamed) {
             if (compositionVersions.size() >= 16) {
                 status.setText(utf8("A lista tem 16 versões. Remova uma antes de retomar para guardar o estado atual."),juce::dontSendNotification);
                 return;
