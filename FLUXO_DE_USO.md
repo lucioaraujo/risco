@@ -111,7 +111,9 @@ flowchart TD
   baixo e textura. A revisão mostra o canal e a transformação do retorno em
   cada faixa (literal, espelhada ou espelhada + retrógrada, conforme a surpresa).
   **Por partes** aplica a forma a cada faixa. Use **Retomar projetos** e selecione a pasta
-  para continuar a criação pelo manifesto. **Renderizar WAVs** abre a pasta
+  para continuar a criação pelo manifesto. Na geração V9, a revisão também
+  lista os BPMs por seção; a seed de cada faixa escolhe o contorno sobre o BPM
+  planejado para o álbum. **Renderizar WAVs** abre a pasta
   do manifesto e gera os arquivos de áudio.
 - **Fórmula digitada** precisa de Compilar fórmula; Ouvir fórmula toca a
   expressão ao vivo. Guardar célula a põe no banco. Com REC armado, aplicar uma

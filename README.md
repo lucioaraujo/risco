@@ -104,12 +104,14 @@ tracks; later tracks use the album-wide profile. The plan review lists each
 track's effective profile, form, BPM and duration. V3+ also lists each track's
 tonic, scale, meter, bit depth, timbre, shape and drive. For non-original
 profiles, it lists the generated pulse, palette and surprise level before files
-are created.
+are created. Generator V9 also previews the derived BPM contour for each part
+when a track uses the **By parts** arrangement.
 
 The `album.risco-manifest` records the plan and project/render checkpoints.
-Manifest V11 records V7's album-wide tonal arc; V10 records V6, V9 records
-V5, V8 records V4 and V7 records V3. Manifests V6 and earlier retain their
-previous behavior. V7–V11 work with
+Manifest V13 records V9 section-tempo contours and the album-wide tonal arc;
+V12 records V8, V11 records V7, V10 records V6, V9 records V5, V8 records V4
+and V7 records V3. Manifests V6 and earlier retain their previous behavior.
+V7–V13 work with
 numeric, text and drawing seeds. Manifest V6 marks earlier text- and
 drawing-based albums whose returns develop by surprise level; V5 preserves the
 earlier literal motif return. Numeric albums made by earlier versions use V1

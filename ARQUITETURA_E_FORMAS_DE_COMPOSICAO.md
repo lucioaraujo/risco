@@ -75,6 +75,13 @@ retorno, antes da criação dos projetos.
 A retomada é interrompida ao encontrar um projeto incompatível. Os formatos V1 a V4
 continuam disponíveis para álbuns de origem numérica.
 
+O gerador de álbum V9 leva os contornos de andamento por seção da faixa V9 para
+cada projeto do álbum em arranjo **Por partes**. A seed individual da faixa
+escolhe o perfil e suas variações; o BPM do plano do álbum continua sendo a
+referência. A revisão do plano mostra os BPMs efetivos de abertura,
+desenvolvimento, quebra, retorno e final. Manifestos V13 guardam a versão V9;
+V1–V12 continuam legíveis e regeneráveis segundo suas receitas anteriores.
+
 ## Arranjo por partes
 
 O arranjo **Por partes** monta abertura, desenvolvimento, quebra, retorno e

@@ -143,7 +143,7 @@ bool makeAlbumPlan(const AlbumPlanRequest& request, AlbumPlan& destination) {
         !std::isfinite(request.tempoSpread) || request.tempoSpread < 0.0 || request.tempoSpread > 40.0 ||
         static_cast<unsigned>(request.contour) > static_cast<unsigned>(AlbumTempoContour::arc) ||
         request.profile > AlbumMusicProfile::contrasting || !validSource(request.source)) return false;
-    if (request.generatorVersion < 1 || request.generatorVersion > 7 ||
+    if (request.generatorVersion < 1 || request.generatorVersion > 9 ||
         (request.source.material == SeedTrackMaterial::none && request.generatorVersion == 2)) return false;
     for (int index = 0; index < AlbumPlan::maxTracks; ++index) {
         const auto profile = request.trackProfiles[static_cast<size_t>(index)];
@@ -201,6 +201,21 @@ bool makeAlbumPlan(const AlbumPlanRequest& request, AlbumPlan& destination) {
 double albumTrackDurationSeconds(const AlbumTrackPlan& track) noexcept {
     const int beats = track.generatorVersion >= 3
         ? seedTrackSeedPresetV3(track.seed).beatsPerBar : 4;
+    if (track.generatorVersion >= 8 && track.arrangeByParts) {
+        SeedTrackOptions options;
+        options.bpm = track.bpm;
+        options.surprise = track.surprise;
+        options.arrangeByParts = true;
+        options.generatorVersion = track.generatorVersion;
+        const auto parts = seedTrackParts(track.seed, options);
+        double seconds = 0.0;
+        for (const auto& part : parts) {
+            const int bars = std::max(0, part.endBlock - part.firstBlock) * 4;
+            if (bars > 0 && part.bpm >= 40.0 && part.bpm <= 240.0)
+                seconds += bars * double(beats) * 60.0 / part.bpm;
+        }
+        return seconds;
+    }
     return track.durationBars * double(beats) * 60.0 / track.bpm;
 }
 

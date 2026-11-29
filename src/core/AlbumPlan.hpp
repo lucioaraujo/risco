@@ -50,8 +50,8 @@ struct AlbumPlanRequest {
     }();
     bool arrangeByParts = false;
     AlbumSource source;
-    // V1 preserves existing albums; source-based albums may opt into motif
-    // development between returns with V2.
+    // V1 preserves existing albums; V7 anchors a shared tonal home, and V8/V9
+    // add section tempo contours while keeping that album-wide harmony.
     int generatorVersion = 1;
 };
 
