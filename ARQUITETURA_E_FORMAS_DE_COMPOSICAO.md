@@ -6,8 +6,9 @@
 duração em blocos de quatro compassos, repetir o primeiro bloco e definir
 dinâmica estável, crescendo, diminuendo ou **Arco**, que cresce até o centro e
 recua no fim. Ao mudar a duração, as partes seguintes mudam de posição e usam
-os mesmos motivos de referência. Na geração V8, cada parte também recebe um
-andamento derivado da seed. O editor mostra o valor efetivo: `0` mantém a
+os mesmos motivos de referência. A geração V8 introduziu um andamento por
+parte; V9 escolhe um dos seis contornos com maior contraste e ajusta sua
+amplitude pelo nível de surpresa. O editor mostra o valor efetivo: `0` mantém a
 escolha gerada; 40–240 BPM fixa o andamento da parte em relação ao centro da
 faixa. O controle BPM global desloca o contorno inteiro e mantém esses desvios.
 **Restaurar
@@ -81,8 +82,10 @@ final. A seed escolhe combinações de canais dentro de cada função musical.
 A abertura pode soar com melodia, textura ou as duas. O desenvolvimento
 acrescenta baixo e ritmo, a quebra reduz o conjunto e o retorno reúne os
 cinco canais. Um final mais leve encerra a forma. Os blocos continuam usando
-um andamento próprio em V8, sobre a referência global da faixa. Cada parte
-pode ter uma curva simples de intensidade. A versão `.risco` V79 persiste os
+um andamento próprio em V8/V9, sobre a referência global da faixa. V9 pode
+desenhar arcos, vales, acelerações, retardos, elásticos ou cruzados, sempre
+derivados da seed. Cada parte pode ter uma curva simples de intensidade. A
+versão `.risco` V79 persiste os
 pontos do mapa em semínimas; V1–V78 continuam com andamento constante.
 
 O gerador cria na grade apenas as células dos canais que tocam. Cada

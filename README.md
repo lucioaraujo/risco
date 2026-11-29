@@ -54,14 +54,15 @@ Album generator V7 adds a shared tonal arc: the album seed chooses its home
 tonic and scale family, the opening and closing tracks use that home scale, and
 middle tracks explore related scales with common notes. Each track still gets
 its own rhythm, arrangement, timbre and seed-led development.
-Full-track generator V8 also derives a tempo contour for the five parts. The
-opening, development, break, return and ending can move at different quarter-
-note BPMs; **Edit parts** can keep the generated choice with BPM `0` or pin a
-part to a chosen BPM. The main BPM control shifts the contour together, while
-the seed recipe preserves the relative part choices. Playback, the playhead,
-preview and WAV rendering use the same beat-positioned tempo map. Projects
-without a tempo map keep their original constant BPM. `.risco` V79 stores the
-tempo map; V1–V78 projects remain readable.
+Full-track generator V8 introduced seed-derived tempos for the five parts.
+V9 chooses among six stronger contours—arch, valley, accelerando, ritardando,
+elastic and cross-current—with the surprise level shaping their range and
+seeded deviations adding local movement. **Edit parts** can keep the generated
+choice with BPM `0` or pin a part to a chosen BPM. The main BPM control shifts
+the contour together while preserving relative choices. Playback, playhead,
+preview and WAV rendering use the same beat-positioned tempo map. V8 recipes
+retain their earlier contour exactly; projects without a map keep constant
+BPM. `.risco` V79 stores the tempo map; V1–V78 projects remain readable.
 Full-track event cells have a dedicated persisted kind in `.risco` V78,
 separating generated track events from ordinary formula-event cells. Projects
 V1–V77 remain readable and their cell kinds are inferred from their saved

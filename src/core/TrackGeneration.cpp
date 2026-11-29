@@ -39,12 +39,31 @@ bool hasPartEdits(const SeedTrackOptions& options) noexcept {
 double seededPartBpm(std::uint64_t seed, const SeedTrackOptions& options,
                      std::size_t partIndex, double baseBpm) noexcept {
     if (partIndex == 0 || options.generatorVersion < 8) return baseBpm;
-    const int range = options.surprise <= 0 ? 3 : options.surprise == 1 ? 8 : 16;
-    const auto field = mixSeed(seed ^ (0x54454d504f504152ULL + partIndex * 0x9e3779b97f4a7c15ULL));
-    const int randomOffset = int(field % unsigned(range * 2 + 1)) - range;
-    constexpr int contour[] = {0, 2, -3, 4, -2};
-    const int offset = randomOffset + contour[partIndex % std::size(contour)];
-    return std::clamp(std::round(baseBpm + offset), 40.0, 240.0);
+    if (options.generatorVersion == 8) {
+        const int range = options.surprise <= 0 ? 3 : options.surprise == 1 ? 8 : 16;
+        const auto field = mixSeed(seed ^ (0x54454d504f504152ULL + partIndex * 0x9e3779b97f4a7c15ULL));
+        const int randomOffset = int(field % unsigned(range * 2 + 1)) - range;
+        constexpr int contour[] = {0, 2, -3, 4, -2};
+        const int offset = randomOffset + contour[partIndex % std::size(contour)];
+        return std::clamp(std::round(baseBpm + offset), 40.0, 240.0);
+    }
+    constexpr int contours[][5] = {
+        {0, 8, 22, 12, -5},   // Arch
+        {0, -8, -22, -8, 5},  // Valley
+        {0, 3, 10, 18, 26},   // Accelerando
+        {0, 10, 6, -6, -24},  // Ritardando
+        {0, -18, 14, -10, 8}, // Elastic
+        {0, 18, -14, 16, -8}  // Cross-current
+    };
+    constexpr double amplitude[] = {0.45, 0.9, 1.25};
+    constexpr int jitter[] = {3, 6, 10};
+    const auto shape = mixSeed(seed ^ 0x54454d504f534850ULL) % std::size(contours);
+    const auto random = mixSeed(seed ^ (0x54454d504f4a4954ULL + partIndex * 0x9e3779b97f4a7c15ULL));
+    const int level = std::clamp(options.surprise, 0, 2);
+    const int spread = jitter[level];
+    const int variation = int(random % unsigned(spread * 2 + 1)) - spread;
+    const int contour = int(std::lround(contours[shape][partIndex] * amplitude[level]));
+    return std::clamp(std::round(baseBpm + contour + variation), 40.0, 240.0);
 }
 
 struct SeededScale {
@@ -660,14 +679,16 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
         first.sourceId != "risco.track.seed.v8" && first.sourceId != "risco.track.seed.v9" &&
         first.sourceId != "risco.track.seed.v10" && first.sourceId != "risco.track.seed.v11" &&
         first.sourceId != "risco.track.seed.v12" && first.sourceId != "risco.track.seed.v13" &&
-        first.sourceId != "risco.track.seed.v14" && first.sourceId != "risco.track.seed.v15") return false;
+        first.sourceId != "risco.track.seed.v14" && first.sourceId != "risco.track.seed.v15" &&
+        first.sourceId != "risco.track.seed.v16") return false;
     for (int i = 0; i < song.cellCount; ++i) {
         const auto& origin = song.bank[static_cast<std::size_t>(i)].formulaOrigin;
         if (origin.sourceId != first.sourceId || origin.source != first.source) return false;
     }
     SeedTrackOptions options;
     options.bpm = song.bpm;
-    options.generatorVersion = first.sourceId == "risco.track.seed.v15" ? 8 :
+    options.generatorVersion = first.sourceId == "risco.track.seed.v16" ? 9 :
+                               first.sourceId == "risco.track.seed.v15" ? 8 :
                                first.sourceId == "risco.track.seed.v14" ? 7 :
                                first.sourceId == "risco.track.seed.v13" ? 6 :
                                first.sourceId == "risco.track.seed.v12" ? 5 :
@@ -713,7 +734,7 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
             if (hasPalette) options.palette = static_cast<SeedTrackPalette>(value);
         } else if (field.rfind("generator: ", 0) == 0) {
             hasGeneratorVersion = integer(field.substr(11), options.generatorVersion) &&
-                                  (options.generatorVersion >= 2 && options.generatorVersion <= 8);
+                                  (options.generatorVersion >= 2 && options.generatorVersion <= 9);
         } else if (field.rfind("album-harmony: ", 0) == 0) {
             std::istringstream input(std::string(field.substr(15)));
             hasAlbumHarmony = bool(input >> options.harmonicHomeScale >> options.harmonicTonic) &&
@@ -767,7 +788,8 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
             const auto width = tempoExtended ? 6u : extended ? 4u : 3u;
             if ((!tempoExtended && encoded.size() != seedTrackPartCount * 4u &&
                  encoded.size() != seedTrackPartCount * 3u) ||
-                (first.sourceId == "risco.track.seed.v15" && !tempoExtended) ||
+                ((first.sourceId == "risco.track.seed.v15" || first.sourceId == "risco.track.seed.v16") &&
+                 !tempoExtended) ||
                 (first.sourceId == "risco.track.seed.v7" && !extended)) return false;
             for (std::size_t i = 0; i < seedTrackPartCount; ++i) {
                 const auto a = symbols.find(encoded[i * width]);
@@ -795,11 +817,12 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
         options.surprise < 0 || options.surprise > 2 || options.durationBars < seedTrackMinBars ||
         options.durationBars > seedTrackMaxBars || options.durationBars % 4 != 0 ||
         (options.motif.count > 0 && !validSeedTrackMotif(options.motif)) ||
-        (options.generatorVersion < 1 || options.generatorVersion > 8 ||
+        (options.generatorVersion < 1 || options.generatorVersion > 9 ||
          ((first.sourceId == "risco.track.seed.v8" || first.sourceId == "risco.track.seed.v9" ||
            first.sourceId == "risco.track.seed.v10" || first.sourceId == "risco.track.seed.v11" ||
            first.sourceId == "risco.track.seed.v12" || first.sourceId == "risco.track.seed.v13" ||
-           first.sourceId == "risco.track.seed.v14" || first.sourceId == "risco.track.seed.v15") &&
+           first.sourceId == "risco.track.seed.v14" || first.sourceId == "risco.track.seed.v15" ||
+           first.sourceId == "risco.track.seed.v16") &&
           !hasGeneratorVersion) ||
          ((first.sourceId == "risco.track.seed.v14") != hasAlbumHarmony) ||
          (first.sourceId == "risco.track.seed.v9" && !hasMotifReturn) ||
@@ -934,7 +957,8 @@ FormulaOrigin seedTrackOrigin(const SeedTrackOptions& options) {
     }
     const bool extended = edited && std::any_of(options.partEdits.begin(), options.partEdits.end(),
         [](const SeedTrackPartEdit& part) { return part.dynamics == SeedTrackPartDynamics::arch; });
-    const auto* sourceId = options.generatorVersion >= 8 ? "risco.track.seed.v15" :
+    const auto* sourceId = options.generatorVersion >= 9 ? "risco.track.seed.v16" :
+        options.generatorVersion >= 8 ? "risco.track.seed.v15" :
         options.generatorVersion >= 7 ? "risco.track.seed.v14" :
         options.generatorVersion >= 6 ? "risco.track.seed.v13" :
         options.generatorVersion >= 5 ? "risco.track.seed.v12" :
@@ -976,7 +1000,7 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
         (options.motif.count == 0 ? (options.motifStem != -1 || options.motifReturnStem != -1) :
          (!isMotifStem(options.motifStem) ||
           (options.motifReturnStem != -1 && !isMotifStem(options.motifReturnStem)))) ||
-        options.generatorVersion < 1 || options.generatorVersion > 8 ||
+        options.generatorVersion < 1 || options.generatorVersion > 9 ||
         (options.generatorVersion == 7 ? !validHarmonicAnchor :
             options.generatorVersion < 7 ? !noHarmonicAnchor :
             (!noHarmonicAnchor && !validHarmonicAnchor)) ||

@@ -64,7 +64,7 @@ struct SeedTrackOptions {
     int motifStem = -1;
     int motifReturnStem = -1; // Use motifStem when a separate return voice is absent.
     std::array<SeedTrackPartEdit, seedTrackPartCount> partEdits{};
-    int generatorVersion = 1; // V1 legacy through V7 album harmony; V8 adds per-part tempo.
+    int generatorVersion = 1; // V1 legacy through V7 album harmony; V8/V9 add per-part tempo contours.
     SeedTrackMotifReturn motifReturn = SeedTrackMotifReturn::automatic;
     int harmonicHomeScale = -1; // V7 album-wide tonal anchor; -1 derives it from the track seed.
     int harmonicTonic = -1;
