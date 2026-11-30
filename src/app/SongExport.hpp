@@ -1,28 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Lúcio de Araújo
 #pragma once
-#include <juce_audio_utils/juce_audio_utils.h>
+#include "BackgroundJob.hpp"
 #include "core/SongPlayback.hpp"
 #include "core/SongRender.hpp"
 #include "core/TpdfDither.hpp"
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <cmath>
-#include <functional>
 #include <memory>
 
 // Owns a frozen project; no access to the live audio state from the worker.
-class SongExport final : public juce::ThreadWithProgressWindow {
+class SongExport final : public BackgroundJob {
 public:
     SongExport(std::unique_ptr<risco::Song> source, juce::File destination, int stem = -1, int bits = 16,
                bool beforeMaster = false)
-        : ThreadWithProgressWindow("Exportar WAV", true, true, 10000, "Cancelar"),
+        : BackgroundJob("Exportar WAV"),
           song(std::move(source)), file(std::move(destination)), selectedStem(stem),
           bitDepth(beforeMaster || bits == 32 ? 32 : bits == 24 ? 24 : 16), preMaster(beforeMaster) {}
-    ~SongExport() override { signalThreadShouldExit(); stopThread(10000); }
-    std::function<void(juce::String)> completed;
+    ~SongExport() override { signalThreadShouldExit(); stopWork(); }
     void run() override {
+        render();
+        if (threadShouldExit()) {
+            finish(State::cancelled, "Exportação cancelada." + completedFiles());
+        } else if (succeeded) {
+            finish(State::ready, result);
+        } else {
+            finish(State::failed, result + completedFiles());
+        }
+    }
+private:
+    void render() {
         deadline = juce::Time::getMillisecondCounterHiRes() + 120000;
         auto playback = std::make_unique<risco::SongPlayback>(risco::prepareSongPlayback(*song));
         if (threadShouldExit()) return;
@@ -56,13 +64,15 @@ public:
         result = tasks > 1 ? "Cinco canais exportados em: " + file.getParentDirectory().getFullPathName()
                            : "WAV exportado: " + file.getFullPathName();
         result += summaries;
-        setProgress(1.0);
+        succeeded = true;
     }
-    void threadComplete(bool cancelled) override {
-        if (completed) completed((cancelled ? juce::String("Exportacao cancelada.") : result) +
-            (selectedStem == -2 ? " Arquivos concluidos: " + juce::String(finishedFiles) + "/3." : juce::String()));
+
+    juce::String completedFiles() const {
+        return selectedStem == -2
+            ? " Arquivos concluídos: " + juce::String(finishedFiles) + "/3."
+            : juce::String();
     }
-private:
+
     juce::File stemFile(int stem) const {
         return file.getSiblingFile(file.getFileNameWithoutExtension() +
                                    "-stem-" + juce::String(stem + 1) + ".wav");
@@ -138,6 +148,7 @@ private:
     int finishedFiles = 0;
     int bitDepth = 16;
     bool preMaster = false;
+    bool succeeded = false;
     double deadline = 0;
     juce::String summaries;
     juce::String result = "Exportacao interrompida.";

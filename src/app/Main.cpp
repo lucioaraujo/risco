@@ -3021,14 +3021,15 @@ public:
         stopTimer();
         for (BackgroundJob* job : {static_cast<BackgroundJob*>(trackJob.get()),
                                   static_cast<BackgroundJob*>(albumJob.get()),
-                                  static_cast<BackgroundJob*>(albumRenderJob.get())})
+                                  static_cast<BackgroundJob*>(albumRenderJob.get()),
+                                  static_cast<BackgroundJob*>(exportJob.get())})
             if (job) job->signalThreadShouldExit();
         trackJob.reset();
         albumJob.reset();
         albumRenderJob.reset();
+        exportJob.reset();
         libraryPool.removeAllJobs(true, 10000);
         recoveryPool.removeAllJobs(true, 10000);
-        if (exportJob) { exportJob->completed = {}; exportJob.reset(); }
         shutdownAudio(); setLookAndFeel(nullptr);
     }
 
@@ -8642,10 +8643,8 @@ private:
                 safeThis->exportJob = std::make_unique<SongExport>(
                     std::make_unique<risco::Song>(safeThis->song), chooser.getResult().withFileExtension(".wav"),
                     selectedStem, safeThis->exportBitDepth, safeThis->exportPreMaster);
-                safeThis->exportJob->completed = [safeThis](juce::String result) {
-                    if (safeThis) safeThis->status.setText(result, juce::dontSendNotification);
-                };
-                safeThis->exportJob->launchThread(juce::Thread::Priority::low);
+                safeThis->beginBackgroundTask(*safeThis->exportJob, 3);
+                safeThis->setTaskPanelVisible(true);
             });
     }
     void chooseSongFile(bool saving) {
@@ -9687,7 +9686,7 @@ private:
         const bool requestedReview = index == 0 && pendingTrack;
         const bool requestedFolder = index == 2 && taskProgress[2].state == BackgroundJob::State::ready;
         refreshBackgroundTasks();
-        BackgroundJob* jobs[] = {trackJob.get(), albumJob.get(), albumRenderJob.get()};
+        BackgroundJob* jobs[] = {trackJob.get(), albumJob.get(), albumRenderJob.get(), exportJob.get()};
         if (auto* job = jobs[index]; job && job->isThreadRunning()) {
             job->signalThreadShouldExit();
             taskCancelling[static_cast<size_t>(index)] = true;
@@ -9753,6 +9752,8 @@ private:
         if (update(albumRenderJob, 2) && taskProgress[2].state == State::ready) {
             readyWavDirectory = lastAlbumDirectory;
         }
+        if (update(exportJob, 3))
+            status.setText(taskProgress[3].detail, juce::dontSendNotification);
 
         const bool canReview = pendingTrack != nullptr;
         if (trackJob)
@@ -9766,7 +9767,8 @@ private:
         const juce::String titles[] = {
             uiText("Faixa completa", "Full track", "Morceau complet", "Pieza completa"),
             uiText("Projetos do álbum", "Album projects", "Projets de l’album", "Proyectos del álbum"),
-            uiText("WAVs do álbum", "Album WAVs", "WAV de l’album", "WAV del álbum")};
+            uiText("WAVs do álbum", "Album WAVs", "WAV de l’album", "WAV del álbum"),
+            uiText("Exportação WAV", "WAV export", "Export WAV", "Exportación WAV")};
 
         int visibleTask = latestTask;
         if (visibleTask >= 0 && taskProgress[static_cast<size_t>(visibleTask)].state != State::running)

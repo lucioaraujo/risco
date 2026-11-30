@@ -8,8 +8,8 @@
 
 class BackgroundTaskPanel final : public juce::Component {
 public:
-    static constexpr int rowCount = 3;
-    static constexpr int height = 186;
+    static constexpr int rowCount = 4;
+    static constexpr int height = 242;
 
     BackgroundTaskPanel() {
         for (auto& row : rows) {

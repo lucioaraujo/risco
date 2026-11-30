@@ -84,6 +84,8 @@ Open **Tasks** to follow generation while you play. When a track is ready,
 **Play** starts playback and **Review** opens the proposal for editing or saving.
 For an album, **Play track** lets you choose a generated project before
 exporting WAVs. Completed WAV exports can be opened from the same panel.
+Single-track WAV, stem and stem-batch exports also appear there with progress
+and a cancel action, and can run alongside track or album generation.
 
 ## Generative albums
 

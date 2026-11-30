@@ -144,7 +144,10 @@ flowchart TD
   a escuta. Na linha **WAVs do álbum**, escolha um arquivo para abrir no
   reprodutor do sistema ou abra a pasta da exportação. **Cancelar** interrompe
   a tarefa selecionada. As etapas do álbum
-  já registradas no manifesto ficam disponíveis para retomada.
+  já registradas no manifesto ficam disponíveis para retomada. Exportar WAV
+  avulso ou stems cria uma quarta linha independente, com progresso, nome do
+  arquivo atual e **Cancelar**. O painel abre ao começar a exportação e pode
+  ficar visível enquanto o instrumento toca.
 - **Fórmula digitada** precisa de Compilar fórmula; Ouvir fórmula toca a
   expressão ao vivo. Guardar célula a põe no banco. Com REC armado, aplicar uma
   fórmula também a registra na performance e na grade.
