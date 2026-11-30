@@ -27,8 +27,46 @@ std::uint64_t mixSeed(std::uint64_t value) noexcept {
     return value ^ (value >> 31);
 }
 
+// Pitch offsets from -24 through +24 need 49 symbols. Keep the original indices.
+constexpr std::string_view compactSymbols = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLM";
+
+std::string encodeBorrowedMotif(const SeedTrackMotif& motif) {
+    std::string encoded;
+    encoded.reserve(1u + static_cast<std::size_t>(motif.count) * 2u);
+    encoded.push_back(compactSymbols[static_cast<std::size_t>(motif.count)]);
+    for (int i = 0; i < motif.count; ++i) {
+        const auto& note = motif.notes[static_cast<std::size_t>(i)];
+        encoded.push_back(compactSymbols[static_cast<std::size_t>(note.tick)]);
+        encoded.push_back(compactSymbols[static_cast<std::size_t>(note.semitones + 24)]);
+    }
+    return encoded;
+}
+
+bool decodeBorrowedMotif(std::string_view encoded, SeedTrackMotif& motif) noexcept {
+    if (encoded.empty()) return false;
+    const auto count = compactSymbols.find(encoded.front());
+    if (count == std::string_view::npos || count > motif.notes.size() ||
+        encoded.size() != 1u + count * 2u) return false;
+    motif = {};
+    motif.count = static_cast<int>(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto tick = compactSymbols.find(encoded[1u + i * 2u]);
+        const auto pitch = compactSymbols.find(encoded[2u + i * 2u]);
+        if (tick == std::string_view::npos || tick > 16 ||
+            pitch == std::string_view::npos || pitch > 48) return false;
+        motif.notes[i] = {static_cast<int>(tick), static_cast<int>(pitch) - 24};
+    }
+    return validSeedTrackMotif(motif);
+}
+
 bool isMotifStem(int stem) noexcept {
     return stem == 0 || stem == 2 || stem == 4;
+}
+
+int borrowedMaterialStem(std::uint64_t seed, std::uint64_t fingerprint, int index) noexcept {
+    const auto field = mixSeed(seed ^ fingerprint ^
+        (0x524555534553544dULL + static_cast<std::uint64_t>(index) * 0x9e3779b97f4a7c15ULL));
+    return static_cast<int>(field % 3u) * 2;
 }
 
 bool hasPartEdits(const SeedTrackOptions& options) noexcept {
@@ -97,6 +135,23 @@ Sequence voiceMotif(const SeedTrackMotif& motif, const Sequence& accompaniment,
     return result;
 }
 
+Sequence overlayBorrowedMotif(Sequence arrangement, const SeedTrackMotif& motif,
+                              int stem, double bpm, std::uint64_t seed) noexcept {
+    const auto source = voiceMotif(motif, arrangement, stem, bpm);
+    const double shift = (mixSeed(seed ^ 0x5245555345534846ULL) % 4u) * 15.0 / bpm;
+    for (int i = 0; i < source.count && arrangement.count < int(arrangement.notes.size()); ++i) {
+        auto note = source.notes[static_cast<std::size_t>(i)];
+        note.start += shift;
+        if (note.start >= arrangement.end) continue;
+        note.duration = std::min(note.duration, arrangement.end - note.start);
+        note.gain *= 0.56f;
+        arrangement.notes[static_cast<std::size_t>(arrangement.count++)] = note;
+    }
+    std::sort(arrangement.notes.begin(), arrangement.notes.begin() + arrangement.count,
+              [](const Note& a, const Note& b) { return a.start < b.start; });
+    return arrangement;
+}
+
 SeedTrackMotifReturn effectiveMotifReturn(const SeedTrackOptions& options) noexcept {
     if (options.motifReturn != SeedTrackMotifReturn::automatic) return options.motifReturn;
     return options.surprise <= 0 ? SeedTrackMotifReturn::literal :
@@ -144,7 +199,8 @@ Sequence roleSequence(const Sequence& source, VoiceRole role) noexcept {
 
 Sequence rhythmSequence(const Sequence& source, double bpm, int bars,
                         std::uint64_t seed, int surprise, int beatsPerBar = 4,
-                        bool compoundSixEight = false, bool expanded = false) noexcept {
+                        bool compoundSixEight = false, bool expanded = false,
+                        int generatorVersion = 9) noexcept {
     Sequence result;
     result.end = source.end;
     const double beat = 60.0 / bpm;
@@ -174,12 +230,15 @@ Sequence rhythmSequence(const Sequence& source, double bpm, int bars,
                     add(barStart + (pulse + 0.5) * step, 0.045, 880.0, 0.075f);
                 continue;
             }
-            const unsigned style = static_cast<unsigned>(mixSeed(seed ^ 0x52485954484d0003ULL) % 6u);
+            const unsigned styleCount = generatorVersion >= 10 ? 8u : 6u;
+            const unsigned style = static_cast<unsigned>(mixSeed(seed ^ 0x52485954484d0003ULL) % styleCount);
             const bool downbeat = pulse == 0;
             const bool accent = downbeat || (style == 0 ? pulse % 2 == 0 :
                 style == 1 ? pulse == steps / 2 : style == 2 ? (pulse + index) % 3 == 0 :
                 style == 3 ? (pulse == steps / 2 || pulse == steps - 1) :
-                style == 4 ? (pulseSeed & 1u) != 0 : (pulse == 1 || pulse == steps - 1));
+                style == 4 ? (pulseSeed & 1u) != 0 : style == 5 ? (pulse == 1 || pulse == steps - 1) :
+                style == 6 ? ((pulse + index) % 2 == 0 && pulse != steps - 1) :
+                             (pulse == 0 || pulse == steps - 1 || (pulseSeed & 3u) == 0));
             const bool extra = !downbeat && (pulseSeed % (surprise == 0 ? 7u : surprise == 1 ? 4u : 2u) == 0);
             if (accent || extra)
                 add(barStart + pulse * step, downbeat ? 0.17 : (extra ? 0.07 : 0.12),
@@ -188,6 +247,9 @@ Sequence rhythmSequence(const Sequence& source, double bpm, int bars,
             const auto hatRate = surprise == 0 ? 5u : surprise == 1 ? 3u : 2u;
             if (pulseSeed % hatRate == 0)
                 add(barStart + (pulse + 0.5) * step, 0.035, style % 2 == 0 ? 880.0 : 1320.0, 0.065f);
+            if (generatorVersion >= 10 && !downbeat &&
+                pulseSeed % (surprise == 0 ? 11u : surprise == 1 ? 6u : 3u) == 0)
+                add(barStart + (pulse + 0.25) * step, 0.04, style % 2 == 0 ? 110.0 : 330.0, 0.09f);
         }
     }
     return result;
@@ -202,7 +264,8 @@ void applySeededScaleAndContour(Sequence& events, std::uint64_t seed,
     const auto scale = makeFormulaScale(color.preset);
     const auto tonic = color.tonic;
     const auto gesture = mixSeed(seed ^ (0x4745535455524503ULL + std::uint64_t(section)));
-    const int contourMode = static_cast<int>(gesture % 6u);
+    const int contourModes = generatorVersion >= 10 ? 8 : 6;
+    const int contourMode = static_cast<int>(gesture % static_cast<unsigned>(contourModes));
     double anchor = 60.0;
     if (events.count > 0 && events.notes[0].frequency > 0.0)
         anchor = 69.0 + 12.0 * std::log2(events.notes[0].frequency / 440.0);
@@ -214,6 +277,8 @@ void applySeededScaleAndContour(Sequence& events, std::uint64_t seed,
         if (contourMode == 1) midi = anchor * 2.0 - midi;
         else if (contourMode == 2) midi = anchor + (midi - anchor) * 1.35;
         else if (contourMode == 3) midi = anchor + (midi - anchor) * 0.68;
+        else if (contourMode == 6) midi = anchor + (midi - anchor) * ((index & 1) ? -0.82 : 1.0);
+        else if (contourMode == 7 && (index % 4 == 3)) midi += (gesture & 0x100u) ? 12.0 : -12.0;
         midi += transpositions[(gesture >> 8u) % std::size(transpositions)];
         double closest = midi;
         double distance = 1.0e9;
@@ -230,16 +295,53 @@ void applySeededScaleAndContour(Sequence& events, std::uint64_t seed,
     }
 }
 
-Sequence textureSequence(const Sequence& source, double bpm) noexcept {
-    auto result = roleSequence(source, VoiceRole::harmony);
+Sequence textureSequence(const Sequence& source, double bpm, std::uint64_t seed,
+                         int surprise, bool expanded) noexcept {
+    auto harmony = roleSequence(source, VoiceRole::harmony);
+    if (expanded && harmony.count > 0) {
+        const unsigned textureStyle = static_cast<unsigned>(mixSeed(seed ^ 0x544558545552450aULL) % 5u);
+        if (textureStyle == 2u) {
+            int kept = 0;
+            for (int i = 0; i < harmony.count; ++i) {
+                if (mixSeed(seed ^ (0x535041525345000aULL + std::uint64_t(i))) % 3u == 0u) continue;
+                harmony.notes[static_cast<std::size_t>(kept++)] = harmony.notes[static_cast<std::size_t>(i)];
+            }
+            if (kept > 0) harmony.count = kept;
+        } else if (textureStyle == 3u && harmony.count < int(harmony.notes.size())) {
+            const int original = harmony.count;
+            for (int i = 0; i < original && harmony.count < int(harmony.notes.size()); ++i) {
+                auto octave = harmony.notes[static_cast<std::size_t>(i)];
+                octave.frequency *= 2.0;
+                octave.gain *= 0.48f;
+                harmony.notes[static_cast<std::size_t>(harmony.count++)] = octave;
+            }
+            std::sort(harmony.notes.begin(), harmony.notes.begin() + harmony.count,
+                      [](const Note& a, const Note& b) { return a.start < b.start; });
+        } else if (textureStyle == 4u) {
+            for (int i = 0; i < harmony.count; ++i) {
+                auto& note = harmony.notes[static_cast<std::size_t>(i)];
+                if ((i + int(seed & 1u)) % 3 == 1) note.start += note.duration * 0.2;
+            }
+        }
+        std::sort(harmony.notes.begin(), harmony.notes.begin() + harmony.count,
+                  [](const Note& a, const Note& b) { return a.start < b.start; });
+    }
+    auto result = harmony;
     const double sustain = 60.0 / bpm * 2.0;
     for (int index = 0; index < result.count; ++index) {
         auto& note = result.notes[static_cast<size_t>(index)];
         const double nextStart = index + 1 < result.count
             ? result.notes[static_cast<size_t>(index + 1)].start : result.end;
-        note.duration = std::min(std::max(note.duration, sustain),
+        const unsigned textureStyle = expanded ? static_cast<unsigned>(mixSeed(seed ^ 0x544558545552450aULL) % 5u) : 0u;
+        const double textureLength = textureStyle == 1u ? sustain * 0.42 :
+                                     textureStyle == 4u ? sustain * 1.5 : sustain;
+        note.duration = std::min(std::max(note.duration, textureLength),
                                  std::max(0.02, nextStart - note.start));
-        note.gain = std::min(0.28f, note.gain * 0.24f);
+        const auto gainField = mixSeed(seed ^ (0x5445584741494e0aULL + std::uint64_t(index)));
+        const float variation = expanded
+            ? 0.68f + 0.12f * static_cast<float>(gainField % unsigned(1 + std::max(1, surprise + 1)))
+            : 1.0f;
+        note.gain = std::min(0.28f, note.gain * 0.24f * variation);
     }
     return result;
 }
@@ -303,8 +405,9 @@ SeededScale seededScaleForVersion(std::uint64_t seed, int section,
             const auto color = seedTrackSeedPresetV3(seed);
             return SeededScale{color.scale, color.tonic};
         }();
+    const int developmentThreshold = generatorVersion >= 10 ? 1 : 2;
     if (section <= 0 || section >= 3 ||
-        (section == 1 && surprise < 2) || (section == 2 && surprise < 1))
+        (section == 1 && surprise < developmentThreshold) || (section == 2 && surprise < 1))
         return {home.preset, home.tonic};
 
     const auto homeIndex = static_cast<unsigned>(home.preset);
@@ -338,7 +441,8 @@ SeededScale seededScaleForVersion(std::uint64_t seed, int section,
         closest = std::min(closest, distance(homeMask,
             pitchMask(static_cast<FormulaScalePreset>(index))));
     }
-    const unsigned tension = surprise >= 2 ? 2u : 0u;
+    const unsigned tension = surprise >= 2 ? 2u :
+        generatorVersion >= 10 && surprise >= 1 ? 1u : 0u;
     std::array<unsigned, 12> candidates{};
     unsigned candidateCount = 0;
     for (unsigned local = 0; local < count; ++local) {
@@ -423,6 +527,31 @@ void applyTrackPalette(Song& song, SeedTrackPalette palette) {
             song.stemEffect[1] = 2;
             song.stemFxAutomation[1] = {};
             break;
+    }
+}
+
+void applySeededTrackProduction(Song& song, std::uint64_t seed) noexcept {
+    const auto color = mixSeed(seed ^ 0x50524f4455435431ULL);
+    const std::array<int, 3> colorStems{{0, 1, 4}};
+    const auto delayStem = colorStems[static_cast<std::size_t>(color % colorStems.size())];
+    const auto reverbStem = colorStems[static_cast<std::size_t>((color >> 8u) % colorStems.size())];
+    const int delayEffect = 5 + static_cast<int>((color >> 16u) % 3u);
+    song.stemEffect[static_cast<std::size_t>(delayStem)] = delayEffect;
+    song.stemDelayMix[static_cast<std::size_t>(delayStem)] =
+        0.08f + static_cast<float>((color >> 24u) % 13u) / 100.0f;
+    song.stemFxAutomation[static_cast<std::size_t>(delayStem)] = {};
+    if (reverbStem != delayStem) {
+        song.stemEffect[static_cast<std::size_t>(reverbStem)] = 8;
+        song.stemReverbMix[static_cast<std::size_t>(reverbStem)] =
+            0.10f + static_cast<float>((color >> 32u) % 15u) / 100.0f;
+        song.stemFxAutomation[static_cast<std::size_t>(reverbStem)] = {};
+    }
+    const auto grainChoice = static_cast<unsigned>((color >> 40u) % 4u);
+    if (grainChoice == 0u) {
+        const auto grainStem = colorStems[static_cast<std::size_t>((color >> 48u) % colorStems.size())];
+        song.stemEffect[static_cast<std::size_t>(grainStem)] = 3;
+        song.stemBitcrushBits[static_cast<std::size_t>(grainStem)] = 8;
+        song.stemFxAutomation[static_cast<std::size_t>(grainStem)] = {};
     }
 }
 
@@ -573,27 +702,40 @@ std::array<SeedTrackPart, seedTrackPartCount> seedTrackParts(
     if (options.generatorVersion >= 3) {
         const auto arrangement = mixSeed(seed ^ 0x415252414e474503ULL);
         constexpr unsigned openMasks[] = {melody, texture, melody | texture, melody | bass,
-            harmony | texture, melody | rhythm, bass | texture, harmony | rhythm};
+            harmony | texture, melody | rhythm, bass | texture, harmony | rhythm,
+            melody | harmony, bass | rhythm | texture};
         constexpr unsigned developmentMasks[] = {all, melody | harmony | bass | rhythm,
             melody | bass | texture, harmony | bass | rhythm, melody | harmony | texture,
-            bass | rhythm | texture};
+            bass | rhythm | texture, melody | rhythm | texture, melody | harmony | bass};
         constexpr unsigned breakMasks[] = {melody, bass, texture, melody | texture,
-            harmony | rhythm, bass | rhythm, melody | bass};
+            harmony | rhythm, bass | rhythm, melody | bass, melody | harmony | texture};
         constexpr unsigned returnMasks[] = {all, all ^ texture, all ^ rhythm,
-            melody | harmony | bass | texture, melody | bass | rhythm | texture};
+            melody | harmony | bass | texture, melody | bass | rhythm | texture,
+            melody | harmony | rhythm | texture};
         constexpr unsigned endingMasks[] = {melody, harmony, texture, melody | texture,
-            bass | texture, harmony | texture, melody | bass};
-        openingChannels = openMasks[(arrangement >> 4u) % std::size(openMasks)];
-        developmentChannels = developmentMasks[(arrangement >> 9u) % std::size(developmentMasks)];
-        breakChannels = breakMasks[(arrangement >> 14u) % std::size(breakMasks)];
-        returnChannels = returnMasks[(arrangement >> 19u) % std::size(returnMasks)];
+            bass | texture, harmony | texture, melody | bass, bass | rhythm};
+        const auto chooseMask = [version = options.generatorVersion](std::uint64_t bits, std::size_t oldCount,
+                                                                      std::size_t newCount) {
+            return static_cast<std::size_t>(bits % (version >= 10 ? newCount : oldCount));
+        };
+        openingChannels = openMasks[chooseMask(arrangement >> 4u, 8, std::size(openMasks))];
+        developmentChannels = developmentMasks[chooseMask(arrangement >> 9u, 6, std::size(developmentMasks))];
+        breakChannels = breakMasks[chooseMask(arrangement >> 14u, 7, std::size(breakMasks))];
+        returnChannels = returnMasks[chooseMask(arrangement >> 19u, 5, std::size(returnMasks))];
         if (options.generatorVersion >= 4 && options.motifStem >= 0) {
             const int returnStem = options.motifReturnStem >= 0
                 ? options.motifReturnStem : options.motifStem;
             if (returnStem >= 0 && returnStem < Song::stemCount)
                 returnChannels |= 1u << returnStem;
         }
-        endingChannels = endingMasks[(arrangement >> 24u) % std::size(endingMasks)];
+        if (options.generatorVersion >= 10 && options.borrowedMotifCount > 0) {
+            const int firstStem = borrowedMaterialStem(seed, options.borrowedFingerprints[0], 0);
+            developmentChannels |= 1u << firstStem;
+            returnChannels |= 1u << alternateMotifStem(seed, firstStem);
+            if (options.borrowedMotifCount > 1)
+                breakChannels |= 1u << borrowedMaterialStem(seed, options.borrowedFingerprints[1], 1);
+        }
+        endingChannels = endingMasks[chooseMask(arrangement >> 24u, 7, std::size(endingMasks))];
         const int maxIntro = std::max(1, blocks / 3);
         int introBlocks = 1 + int((arrangement >> 29u) % std::uint64_t(maxIntro));
         int developmentBlocks = std::max(1, (blocks - introBlocks) / 3);
@@ -680,14 +822,17 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
         first.sourceId != "risco.track.seed.v10" && first.sourceId != "risco.track.seed.v11" &&
         first.sourceId != "risco.track.seed.v12" && first.sourceId != "risco.track.seed.v13" &&
         first.sourceId != "risco.track.seed.v14" && first.sourceId != "risco.track.seed.v15" &&
-        first.sourceId != "risco.track.seed.v16") return false;
+        first.sourceId != "risco.track.seed.v16" && first.sourceId != "risco.track.seed.v17") return false;
     for (int i = 0; i < song.cellCount; ++i) {
         const auto& origin = song.bank[static_cast<std::size_t>(i)].formulaOrigin;
-        if (origin.sourceId != first.sourceId || origin.source != first.source) return false;
+        if (origin.sourceId != first.sourceId || origin.source != first.source ||
+            song.bank[static_cast<std::size_t>(i)].importProvenance != song.bank[0].importProvenance) return false;
     }
     SeedTrackOptions options;
     options.bpm = song.bpm;
-    options.generatorVersion = first.sourceId == "risco.track.seed.v16" ? 9 :
+    options.borrowedProvenance = song.bank[0].importProvenance;
+    options.generatorVersion = first.sourceId == "risco.track.seed.v17" ? 10 :
+                               first.sourceId == "risco.track.seed.v16" ? 9 :
                                first.sourceId == "risco.track.seed.v15" ? 8 :
                                first.sourceId == "risco.track.seed.v14" ? 7 :
                                first.sourceId == "risco.track.seed.v13" ? 6 :
@@ -734,7 +879,7 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
             if (hasPalette) options.palette = static_cast<SeedTrackPalette>(value);
         } else if (field.rfind("generator: ", 0) == 0) {
             hasGeneratorVersion = integer(field.substr(11), options.generatorVersion) &&
-                                  (options.generatorVersion >= 2 && options.generatorVersion <= 9);
+                                  (options.generatorVersion >= 2 && options.generatorVersion <= 10);
         } else if (field.rfind("album-harmony: ", 0) == 0) {
             std::istringstream input(std::string(field.substr(15)));
             hasAlbumHarmony = bool(input >> options.harmonicHomeScale >> options.harmonicTonic) &&
@@ -763,6 +908,22 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
             options.material = kind == "text" ? SeedTrackMaterial::text :
                 kind == "drawing" ? SeedTrackMaterial::drawing : SeedTrackMaterial::none;
             if (options.material == SeedTrackMaterial::none) return false;
+        } else if (field.rfind("context: ", 0) == 0) {
+            if (!unsignedInteger(field.substr(9), options.contextFingerprint) || options.contextFingerprint == 0)
+                return false;
+        } else if (field.rfind("reuse: ", 0) == 0) {
+            std::istringstream input(std::string(field.substr(7)));
+            if (!(input >> options.borrowedMotifCount) || options.borrowedMotifCount < 1 ||
+                options.borrowedMotifCount > seedTrackBorrowedMotifCapacity) return false;
+            for (int i = 0; i < options.borrowedMotifCount; ++i) {
+                std::string encoded;
+                if (!(input >> options.borrowedFingerprints[static_cast<std::size_t>(i)] >> encoded) ||
+                    options.borrowedFingerprints[static_cast<std::size_t>(i)] == 0 ||
+                    !decodeBorrowedMotif(encoded, options.borrowedMotifs[static_cast<std::size_t>(i)]))
+                    return false;
+            }
+            input >> std::ws;
+            if (!input.eof()) return false;
         } else if (field.rfind("motif: ", 0) == 0) {
             std::istringstream input(std::string(field.substr(7)));
             if (!(input >> options.motifStem) || options.motifStem < 0 || options.motifStem >= Song::stemCount)
@@ -788,7 +949,8 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
             const auto width = tempoExtended ? 6u : extended ? 4u : 3u;
             if ((!tempoExtended && encoded.size() != seedTrackPartCount * 4u &&
                  encoded.size() != seedTrackPartCount * 3u) ||
-                ((first.sourceId == "risco.track.seed.v15" || first.sourceId == "risco.track.seed.v16") &&
+                ((first.sourceId == "risco.track.seed.v15" || first.sourceId == "risco.track.seed.v16" ||
+                  first.sourceId == "risco.track.seed.v17") &&
                  !tempoExtended) ||
                 (first.sourceId == "risco.track.seed.v7" && !extended)) return false;
             for (std::size_t i = 0; i < seedTrackPartCount; ++i) {
@@ -817,18 +979,26 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
         options.surprise < 0 || options.surprise > 2 || options.durationBars < seedTrackMinBars ||
         options.durationBars > seedTrackMaxBars || options.durationBars % 4 != 0 ||
         (options.motif.count > 0 && !validSeedTrackMotif(options.motif)) ||
-        (options.generatorVersion < 1 || options.generatorVersion > 9 ||
+        (options.generatorVersion < 1 || options.generatorVersion > 10 ||
          ((first.sourceId == "risco.track.seed.v8" || first.sourceId == "risco.track.seed.v9" ||
            first.sourceId == "risco.track.seed.v10" || first.sourceId == "risco.track.seed.v11" ||
            first.sourceId == "risco.track.seed.v12" || first.sourceId == "risco.track.seed.v13" ||
            first.sourceId == "risco.track.seed.v14" || first.sourceId == "risco.track.seed.v15" ||
-           first.sourceId == "risco.track.seed.v16") &&
+           first.sourceId == "risco.track.seed.v16" || first.sourceId == "risco.track.seed.v17") &&
           !hasGeneratorVersion) ||
          ((first.sourceId == "risco.track.seed.v14") != hasAlbumHarmony) ||
          (first.sourceId == "risco.track.seed.v9" && !hasMotifReturn) ||
          ((first.sourceId == "risco.track.seed.v6" || first.sourceId == "risco.track.seed.v7") &&
          std::none_of(options.partEdits.begin(), options.partEdits.end(),
                       [](const SeedTrackPartEdit& edit) { return !edit.automatic(); })))) return false;
+    if (options.borrowedMotifCount < 0 || options.borrowedMotifCount > seedTrackBorrowedMotifCapacity ||
+        (options.borrowedMotifCount > 0 && options.generatorVersion < 10) ||
+        options.borrowedProvenance != song.bank[0].importProvenance ||
+        options.borrowedProvenance.size() > 2048) return false;
+    for (int i = 0; i < options.borrowedMotifCount; ++i) {
+        if (options.borrowedFingerprints[static_cast<std::size_t>(i)] == 0 ||
+            !validSeedTrackMotif(options.borrowedMotifs[static_cast<std::size_t>(i)])) return false;
+    }
     const auto parts = seedTrackParts(song.compositionSeed, options);
     const int bars = parts.back().endBlock * 4;
     if (bars < seedTrackMinBars || bars > seedTrackMaxBars) return false;
@@ -865,7 +1035,8 @@ bool seedTrackOptionsFromSong(const Song& song, SeedTrackOptions& destination) {
         if (expected.id != actual.id || expected.name != actual.name || expected.bytebeatFormula != actual.bytebeatFormula ||
             expected.formulaEventPhrase != actual.formulaEventPhrase || expected.formulaExpression != actual.formulaExpression ||
             expected.formulaOrigin.sourceId != actual.formulaOrigin.sourceId ||
-            expected.formulaOrigin.source != actual.formulaOrigin.source || expected.role != actual.role ||
+            expected.formulaOrigin.source != actual.formulaOrigin.source ||
+            expected.importProvenance != actual.importProvenance || expected.role != actual.role ||
             expected.formulaEventBpm != actual.formulaEventBpm || expected.formulaScale != actual.formulaScale ||
             expected.formulaTonic != actual.formulaTonic || expected.formulaMotion != actual.formulaMotion ||
             a.count != b.count || !sameSavedNumber(a.end, b.end) ||
@@ -908,6 +1079,14 @@ FormulaOrigin seedTrackOrigin(const SeedTrackOptions& options) {
                             options.material == SeedTrackMaterial::text ? "text" : "material";
         description += "; source: " + std::string(source) + " fingerprint: " +
                        std::to_string(options.materialSeed);
+    }
+    if (options.contextFingerprint != 0)
+        description += "; context: " + std::to_string(options.contextFingerprint);
+    if (options.borrowedMotifCount > 0) {
+        description += "; reuse: " + std::to_string(options.borrowedMotifCount);
+        for (int i = 0; i < std::min(options.borrowedMotifCount, seedTrackBorrowedMotifCapacity); ++i)
+            description += " " + std::to_string(options.borrowedFingerprints[static_cast<std::size_t>(i)]) +
+                          " " + encodeBorrowedMotif(options.borrowedMotifs[static_cast<std::size_t>(i)]);
     }
     if (options.arrangeByParts) {
         constexpr const char* cues[] = {"none", "breath", "rise", "fall"};
@@ -957,7 +1136,8 @@ FormulaOrigin seedTrackOrigin(const SeedTrackOptions& options) {
     }
     const bool extended = edited && std::any_of(options.partEdits.begin(), options.partEdits.end(),
         [](const SeedTrackPartEdit& part) { return part.dynamics == SeedTrackPartDynamics::arch; });
-    const auto* sourceId = options.generatorVersion >= 9 ? "risco.track.seed.v16" :
+    const auto* sourceId = options.generatorVersion >= 10 ? "risco.track.seed.v17" :
+        options.generatorVersion >= 9 ? "risco.track.seed.v16" :
         options.generatorVersion >= 8 ? "risco.track.seed.v15" :
         options.generatorVersion >= 7 ? "risco.track.seed.v14" :
         options.generatorVersion >= 6 ? "risco.track.seed.v13" :
@@ -985,7 +1165,7 @@ bool isSeedTrackOrigin(const FormulaOrigin& origin) noexcept {
 }
 
 bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
-                       Song& destination) {
+                       Song& destination, const SeedTrackProgress& progress) {
     const bool noHarmonicAnchor = options.harmonicHomeScale == -1 && options.harmonicTonic == -1;
     const bool validHarmonicAnchor = options.harmonicHomeScale >= 0 && options.harmonicHomeScale < 27 &&
                                      options.harmonicTonic >= 0 && options.harmonicTonic < 12;
@@ -1000,7 +1180,10 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
         (options.motif.count == 0 ? (options.motifStem != -1 || options.motifReturnStem != -1) :
          (!isMotifStem(options.motifStem) ||
           (options.motifReturnStem != -1 && !isMotifStem(options.motifReturnStem)))) ||
-        options.generatorVersion < 1 || options.generatorVersion > 9 ||
+        options.generatorVersion < 1 || options.generatorVersion > 10 ||
+        options.borrowedMotifCount < 0 || options.borrowedMotifCount > seedTrackBorrowedMotifCapacity ||
+        (options.borrowedMotifCount > 0 && options.generatorVersion < 10) ||
+        options.borrowedProvenance.size() > 2048 ||
         (options.generatorVersion == 7 ? !validHarmonicAnchor :
             options.generatorVersion < 7 ? !noHarmonicAnchor :
             (!noHarmonicAnchor && !validHarmonicAnchor)) ||
@@ -1008,6 +1191,10 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
         options.motifReturn > SeedTrackMotifReturn::mirrorRetrograde ||
         (options.bpm != 0.0 && (!std::isfinite(options.bpm) || options.bpm < 40.0 || options.bpm > 240.0)))
         return false;
+    for (int i = 0; i < options.borrowedMotifCount; ++i) {
+        if (options.borrowedFingerprints[static_cast<std::size_t>(i)] == 0 ||
+            !validSeedTrackMotif(options.borrowedMotifs[static_cast<std::size_t>(i)])) return false;
+    }
     const bool edited = hasPartEdits(options);
     if (edited && !options.arrangeByParts) return false;
     const auto allChannels = (1u << Song::stemCount) - 1u;
@@ -1075,6 +1262,7 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
         }
     }
     applyTrackPalette(candidate, options.palette);
+    if (options.generatorVersion >= 10) applySeededTrackProduction(candidate, seed);
 
     constexpr std::array<VoiceRole, 3> voiceRoles{{
         VoiceRole::lead, VoiceRole::harmony, VoiceRole::bass}};
@@ -1083,6 +1271,7 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
     constexpr std::array<const char*, Song::stemCount> names{{
         "Melodia", "Harmonia", "Baixo", "Ritmo", "Textura"}};
     const auto origin = seedTrackOrigin(options);
+    if (origin.source.size() > origin.sourceByteLimit()) return false;
     const auto thumbnailMode = options.palette == SeedTrackPalette::original
         ? WaveMode::quantizedSine : noteWaveMode(candidate.timbreMode);
     auto part = parts.begin();
@@ -1090,6 +1279,7 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
     const int returnStem = options.motifReturnStem < 0 ? options.motifStem : options.motifReturnStem;
 
     for (int block = 0; block < phraseBlocks; ++block) {
+        if (progress && !progress(block, phraseBlocks)) return false;
         while (block >= part->endBlock) ++part;
         const bool atPartStart = block == part->firstBlock || part->repeatFirst;
         const bool reprise = edited ? part->name == SeedTrackPartName::returnSection && atPartStart
@@ -1100,6 +1290,8 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
         const int section = edited ? static_cast<int>(part->name) : block * 4 / phraseBlocks;
         const bool ending = block == phraseBlocks - 1;
         const auto blockSeed = mixSeed(seed ^ (0x424c4f434b000001ULL + std::uint64_t(sourceBlock)));
+        const int sectionStartBlock = options.arrangeByParts ? part->firstBlock :
+            (phraseBlocks * section + 3) / 4;
         const unsigned version = 7u + static_cast<unsigned>(sourceBlock % 3);
         const auto phrase = shaped ? shapedPhrase(seed, options, sourceBlock, section, reprise, candidate.bpm,
                                                    candidate.beatsPerBar, candidate.compoundSixEight) :
@@ -1113,8 +1305,9 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
             auto events = roleIndex < int(voiceRoles.size())
                 ? roleSequence(phrase, voiceRoles[static_cast<size_t>(roleIndex)])
                 : roleIndex == 3 ? rhythmSequence(phrase, candidate.bpm, 4, blockSeed, options.surprise,
-                                                  candidate.beatsPerBar, candidate.compoundSixEight, expanded)
-                                 : textureSequence(phrase, candidate.bpm);
+                                                  candidate.beatsPerBar, candidate.compoundSixEight,
+                                                  expanded, options.generatorVersion)
+                                 : textureSequence(phrase, candidate.bpm, blockSeed, options.surprise, expanded);
             if (events.count < 1) return false;
             const bool opensMotif = opening && roleIndex == options.motifStem;
             const bool returnsMotif = reprise && roleIndex == returnStem;
@@ -1124,6 +1317,32 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
                 const auto motif = options.generatorVersion >= 2
                     ? developedReturnMotif(options.motif, effectiveMotifReturn(options)) : options.motif;
                 events = voiceMotif(motif, events, roleIndex, candidate.bpm);
+            }
+            if (options.generatorVersion >= 10 && options.borrowedMotifCount > 0) {
+                const int firstStem = borrowedMaterialStem(seed, options.borrowedFingerprints[0], 0);
+                const int firstReturnStem = alternateMotifStem(seed, firstStem);
+                if (options.borrowedMotifCount >= 1 && section == 1 &&
+                    block == sectionStartBlock && roleIndex == firstStem) {
+                    const auto transform = static_cast<SeedTrackMotifReturn>(
+                        1 + mixSeed(seed ^ options.borrowedFingerprints[0]) % 3u);
+                    events = overlayBorrowedMotif(events,
+                        developedReturnMotif(options.borrowedMotifs[0], transform),
+                        roleIndex, candidate.bpm, blockSeed ^ options.borrowedFingerprints[0]);
+                } else if (options.borrowedMotifCount >= 1 && section == 3 &&
+                           block == sectionStartBlock && roleIndex == firstReturnStem) {
+                    events = overlayBorrowedMotif(events,
+                        developedReturnMotif(options.borrowedMotifs[0],
+                                             SeedTrackMotifReturn::mirrorRetrograde),
+                        roleIndex, candidate.bpm, blockSeed ^ options.borrowedFingerprints[0]);
+                } else if (options.borrowedMotifCount >= 2 && section == 2 &&
+                           block == sectionStartBlock && roleIndex ==
+                               borrowedMaterialStem(seed, options.borrowedFingerprints[1], 1)) {
+                    const auto transform = static_cast<SeedTrackMotifReturn>(
+                        1 + mixSeed(seed ^ options.borrowedFingerprints[1] ^ 0x425245414bULL) % 3u);
+                    events = overlayBorrowedMotif(events,
+                        developedReturnMotif(options.borrowedMotifs[1], transform),
+                        roleIndex, candidate.bpm, blockSeed ^ options.borrowedFingerprints[1]);
+                }
             }
             if (expanded && !opensMotif && !returnsMotif)
                 applySeededScaleAndContour(events, seed, section,
@@ -1165,6 +1384,22 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
                     note.gain = std::clamp(note.gain * gain, 0.01f, 0.9f);
                 }
             }
+            if (options.generatorVersion >= 10) {
+                const auto dynamicSeed = mixSeed(seed ^ (0x44594e4152431000ULL +
+                    static_cast<std::uint64_t>(section) * 0x9e3779b97f4a7c15ULL));
+                const auto dynamicStyle = static_cast<unsigned>(dynamicSeed % 5u);
+                for (int i = 0; i < events.count; ++i) {
+                    auto& note = events.notes[static_cast<std::size_t>(i)];
+                    const double progress = std::clamp(note.start / std::max(0.01, events.end), 0.0, 1.0);
+                    double contour = 1.0;
+                    if (dynamicStyle == 0u) contour = 0.78 + 0.36 * progress;
+                    else if (dynamicStyle == 1u) contour = 1.14 - 0.34 * progress;
+                    else if (dynamicStyle == 2u) contour = 0.78 + 0.42 * std::sin(3.14159265358979323846 * progress);
+                    else if (dynamicStyle == 3u) contour = ((i + int(dynamicSeed >> 8u)) % 4 == 0) ? 1.26 : 0.88;
+                    else contour = ((i + block + roleIndex) % 5 == 0) ? 0.48 : 1.03;
+                    note.gain = std::clamp(static_cast<float>(note.gain * contour), 0.01f, 0.9f);
+                }
+            }
             if (roleIndex < int(voiceRoles.size()) || roleIndex == 3)
                 shapePulse(events, VoiceRole::lead, options.pulse, candidate.bpm);
             const auto label = std::string(names[static_cast<size_t>(roleIndex)]) + " " +
@@ -1182,6 +1417,7 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
             if (cell == nullptr) return false;
             cell->kind = CellKind::fullTrackEvents;
             cell->role = cellRoles[static_cast<size_t>(roleIndex)];
+            cell->importProvenance = options.borrowedProvenance;
             const int startBeat = block * candidate.beatsPerBar * 4;
             if (!placeCell(candidate, {cellId, startBeat, CellSpan::fourBars, 1, 0, 0,
                                        roleIndex}))
@@ -1190,6 +1426,7 @@ bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
     }
 
     if (candidate.cellCount == 0 || candidate.cellCount != candidate.placementCount) return false;
+    if (progress && !progress(phraseBlocks, phraseBlocks)) return false;
     destination = std::move(candidate);
     return true;
 }

@@ -33,10 +33,21 @@ bool callbackReadersProtectSnapshots() {
     risco::pruneInactiveAudioSnapshots(snapshots, active, true, 32);
     return snapshots.size() == 1 && snapshots.front().get() == active && active->serial == 17;
 }
+
+bool gridAndLiveInputSurviveCleanup() {
+    std::vector<std::unique_ptr<Snapshot>> snapshots;
+    for (int serial = 0; serial < 40; ++serial)
+        snapshots.push_back(std::make_unique<Snapshot>(Snapshot{serial}));
+    const auto* grid = snapshots[11].get();
+    const auto* live = snapshots[22].get();
+    risco::pruneInactiveAudioSnapshots(snapshots, grid, true, 32, live);
+    return snapshots.size() == 2 && snapshots[0].get() == grid && snapshots[1].get() == live;
+}
 } // namespace
 
 int main() {
-    if (!repeatedPlaybackDoesNotHitSessionLimit() || !callbackReadersProtectSnapshots()) {
+    if (!repeatedPlaybackDoesNotHitSessionLimit() || !callbackReadersProtectSnapshots() ||
+        !gridAndLiveInputSurviveCleanup()) {
         std::cerr << "audio snapshot retention check failed\n";
         return 1;
     }

@@ -13,6 +13,7 @@ namespace risco::app {
 struct AlbumRenderQueueResult {
     std::string message;
     bool cancelled = false;
+    bool success = false;
 };
 
 AlbumRenderQueueResult runAlbumRenderQueue(

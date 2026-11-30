@@ -107,7 +107,7 @@ bool queueCancelRejectResumeAndRepair() {
     auto result = risco::app::runAlbumRenderQueue(initial, juce::File(directory.string()),
                                                   cancelAfterFirstCheckpoint);
     risco::AlbumManifest partial;
-    if (!result.cancelled || result.message.rfind("Render de álbum interrompido", 0) != 0 ||
+    if (!result.cancelled || result.success || result.message.rfind("Render de álbum interrompido", 0) != 0 ||
         !readManifest(manifestPath, partial) || partial.count != 2 ||
         partial.tracks[0].state != risco::AlbumTrackState::rendered ||
         partial.tracks[1].state != risco::AlbumTrackState::projectReady ||
@@ -138,7 +138,7 @@ bool queueCancelRejectResumeAndRepair() {
         invalid << "invalid project";
     }
     result = risco::app::runAlbumRenderQueue(partial, juce::File(directory.string()));
-    if (result.cancelled || result.message.find("Falha no render da faixa 2:") == std::string::npos ||
+    if (result.cancelled || result.success || result.message.find("Falha no render da faixa 2:") == std::string::npos ||
         fs::exists(directory / "track-02.wav")) {
         std::cerr << "invalid-project result=" << result.message
                   << " cancelled=" << result.cancelled
@@ -155,7 +155,7 @@ bool queueCancelRejectResumeAndRepair() {
     if (!readManifest(manifestPath, resume)) return fail("read resume manifest");
     result = risco::app::runAlbumRenderQueue(resume, juce::File(directory.string()));
     risco::AlbumManifest complete;
-    if (result.cancelled || result.message.find("WAVs de álbum prontos: 2/2") == std::string::npos ||
+    if (result.cancelled || !result.success || result.message.find("WAVs de álbum prontos: 2/2") == std::string::npos ||
         !readManifest(manifestPath, complete) || !validateCompletedManifest(directory, complete))
         return fail("resume and complete album");
 
@@ -168,7 +168,7 @@ bool queueCancelRejectResumeAndRepair() {
     }
     result = risco::app::runAlbumRenderQueue(complete, juce::File(directory.string()));
     risco::AlbumManifest repaired;
-    if (result.cancelled || result.message.find("WAVs de álbum prontos: 2/2") == std::string::npos ||
+    if (result.cancelled || !result.success || result.message.find("WAVs de álbum prontos: 2/2") == std::string::npos ||
         !readManifest(manifestPath, repaired) || !validateCompletedManifest(directory, repaired))
         return fail("repair invalid WAV checkpoint");
     return true;

@@ -100,6 +100,50 @@ ocorrência continua editável e os espaços da grade representam as pausas dos
 canais. A revisão da faixa indica o intervalo de compassos e os canais de
 cada parte. O modo **Contínuo** preenche os cinco canais em cada bloco.
 
+## Cor composicional e influência da sessão — V10
+
+Faixas novas usam o gerador V10. A seed funciona como uma matriz compartilhada
+de decisões: escolhe uma das gramáticas de ritmo, variações de ataques e
+subdivisões; amplia os contornos melódicos e as relações de escala já usadas
+em versões anteriores; deriva articulações e densidades para a textura; cria
+mais combinações de entrada e saída dos cinco canais; e desenha pequenos
+arcos de dinâmica dentro dos blocos. Em surpresa média/alta, o centro também
+pode explorar escalas relacionadas antes de voltar à escala inicial. Além da
+paleta e do timbre geral derivados da seed, V10 distribui comedidamente delay,
+reverb ou grão por canais para criar planos de timbre e textura.
+
+Ao abrir **Gerar faixa completa**, o Risco captura um retrato determinístico
+da sessão: configuração da fórmula e do áudio, últimas amostras realmente
+saídas, banco de células, catálogo local de fórmulas, fórmulas Dollchan
+carregadas e projetos reindexados no Repertório. Esse fingerprint é combinado
+à seed digitada ou sorteada antes de gerar a proposta.
+
+Além de alterar as escolhas da seed, esses acervos oferecem matéria musical.
+O Risco extrai motivos curtos de até dois materiais distintos: eventos ou
+inscrições do banco e dos projetos; para fórmulas de bytebeat, interpreta o
+resultado com a escala/tom ativos antes de extrair ataques e intervalos. A
+seleção é determinística, evita escolher dois motivos quase iguais e guarda
+autor, origem, licença e cadeia de importação nos eventos gerados. Um material
+é sobreposto à seção de desenvolvimento e reaparece transformado no retorno;
+um segundo pode atravessar a quebra. Inversão, retrogradação, deslocamento
+rítmico e rearmonização fazem reuso virar recombinação, citação e
+desvio — detournement — sem copiar a sequência inteira. A revisão também
+considera até seis sementes e favorece o motivo mais distante dos já guardados.
+
+A seleção de projetos usa uma lista rolável com busca, filtro por projeto ou
+agrupamento, pré-escuta e importação explícita para o banco. Em **Fontes**, o
+músico escolhe os caminhos, cria agrupamentos e reindexa o catálogo para a
+sessão. A geração usa as fontes indexadas.
+Seed efetiva, fingerprint, motivos e proveniência permitem regenerar a faixa
+sem depender do estado futuro da sessão.
+
+A referência de arquitetura foi conceitual: no Rasgo Synth Studio, a seed
+organiza dimensões musicais relacionadas em vez de sortear controles sem
+vínculo; no Rasgo Modular, geração e variação são determinísticas e começam de
+um estado conhecido. O Risco adapta esses princípios à composição por cinco
+canais. Não compartilha código nem dependências com esses projetos. V1–V9
+mantêm suas receitas anteriores.
+
 Na faixa completa, pontuação interna ou quebra de linha no texto pode
 reservar o último compasso da quebra para a respiração. A direção vertical
 média dos traços ativos define um crescendo ou diminuendo no desenvolvimento.

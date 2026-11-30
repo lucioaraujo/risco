@@ -157,7 +157,7 @@ inline std::vector<ProjectLibraryMatch> searchProjectLibraries(
     const std::vector<ProjectLibraryEntry>& entries, const juce::String& query,
     int maximum = 128, const juce::StringArray* allowedSources = nullptr) {
     std::vector<ProjectLibraryMatch> matches;
-    maximum = std::clamp(maximum,0,128);
+    maximum = std::clamp(maximum, 0, int(8 * risco::Song::bankCapacity));
     const auto needle = query.trim().substring(0,128);
     for (const auto& entry : entries) {
         if (!entry.song) continue;

@@ -4,6 +4,7 @@
 
 #include "CompositionSeed.hpp"
 
+#include <functional>
 #include <string_view>
 
 namespace risco {
@@ -19,6 +20,7 @@ enum class SeedTrackPartDynamics { automatic, steady, crescendo, diminuendo, arc
 inline constexpr int seedTrackMinBars = 16;
 inline constexpr int seedTrackMaxBars = 84;
 inline constexpr int seedTrackPartCount = 5;
+inline constexpr int seedTrackBorrowedMotifCapacity = 2;
 
 struct SeedTrackPartEdit {
     int blocks = 0; // 0 keeps the generated duration.
@@ -58,6 +60,11 @@ struct SeedTrackOptions {
     SeedTrackPalette palette = SeedTrackPalette::original;
     SeedTrackMaterial material = SeedTrackMaterial::none;
     std::uint64_t materialSeed = 0; // Fingerprint of source text/drawing, never the generated track seed.
+    std::uint64_t contextFingerprint = 0; // Session audio/settings and cell-bank fingerprint; seed is already folded.
+    std::array<SeedTrackMotif, seedTrackBorrowedMotifCapacity> borrowedMotifs{};
+    std::array<std::uint64_t, seedTrackBorrowedMotifCapacity> borrowedFingerprints{};
+    int borrowedMotifCount = 0;
+    std::string borrowedProvenance; // Source authorship/license chain copied to each generated cell.
     bool arrangeByParts = false;
     SeedTrackCue cue = SeedTrackCue::none;
     SeedTrackMotif motif;
@@ -119,7 +126,8 @@ bool isSeedTrackOrigin(const FormulaOrigin& origin) noexcept;
 // Builds an editable 16..84-bar project in four-bar blocks from a stable seed.
 // The result is committed only when every phrase, stem and placement is valid.
 bool generateSeedTrack(std::uint64_t seed, Song& destination);
+using SeedTrackProgress = std::function<bool(int completedBlocks, int totalBlocks)>;
 bool generateSeedTrack(std::uint64_t seed, const SeedTrackOptions& options,
-                       Song& destination);
+                       Song& destination, const SeedTrackProgress& progress = {});
 
 } // namespace risco

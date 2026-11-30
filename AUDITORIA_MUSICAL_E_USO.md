@@ -25,6 +25,31 @@ arte retro e pixel art, com espaço para acentos de arte pop.
 
 ## O que foi aplicado neste lote
 
+**Faixa V10 — 29 nov. 2026.** A sessão de geração agora combina a seed-base
+com um fingerprint determinístico de fórmula, parâmetros de escala/tom/metro,
+configuração e saída recente de áudio, banco de células e grade. A seed efetiva
+e o fingerprint ficam na proveniência. A primeira proposta e **Nova seed**
+comparam até seis variações determinísticas com motivos melódicos do banco e
+preferem a de maior distância rítmica e intervalar. Essa triagem detecta
+semelhança de motivo curto; não afirma avaliar toda a forma ou mix da faixa.
+
+A gramática V10 amplia os perfis de ritmo, introduz ataques sincopados
+adicionais, amplia os contornos melódicos e as máscaras de canais, oferece
+cinco comportamentos de textura e desenha curvas de dinâmica internas. O
+gerador V10 é opt-in pela faixa completa; as receitas V1–V9 mantêm seus
+resultados anteriores. Build Release validado; a escuta comparativa e a
+inspeção visual ainda estão pendentes.
+
+**Auditoria de tipografia e espaços — 29 nov. 2026.** Os botões Desfazer e
+Refazer do desenho tinham 60 px; foram ampliados para 75/70 px e o rótulo do
+modo de leitura foi redistribuído na mesma linha. Desfazer da grade passou de
+100 para 112 px. O cabeçalho foi repartido para dar mais espaço a Aprender em
+francês/espanhol. O LookAndFeel agora mede o texto localizado e ajusta fonte
+de botão/combobox somente quando o espaço disponível não basta. Seed, escala,
+tom, métrica, BPM, desenho de pan e controles compactos foram auditados por
+geometria e estados do código; falta conferir visualmente na janela em execução
+em escalas e idiomas distintos.
+
 **Nova seed — 27 nov. 2026.** A janela de faixa completa agora oferece uma
 ação dedicada para sortear uma variação e gerar uma proposta, inspirada em
 **SORTEAR UM PATCH** no app Rasgo Modular. Texto/desenho podem atuar como
@@ -201,3 +226,78 @@ testes nem escutei o resultado. A janela Risco encerrada pelo pedido do autor
 mostrava três linhas; ainda falta confirmar visualmente as cinco linhas e ouvir
 se as posições próximas trazem variedade musical sem perder coerência. Próximo
 passo: avaliar a interface e a escuta quando o autor retomar a sessão interativa.
+
+## Legibilidade e espaçamento do layout — 29 nov. 2026
+
+Auditoria da grade, dos campos numéricos e dos controles de execução: os botões
+já usavam peso negrito comum, mas o tamanho variava diretamente com a altura de
+cada controle, chegando a cerca de 9,5 px nos botões mais baixos. A seed aceitava
+20 dígitos (uint64), mas tinha 92 px e mostrava aproximadamente 8. O pan de cada
+stem tinha 26 px; as cinco linhas usavam passo de 22 px, faixas de 20 px e somente
+2 px de separação. O campo de tempo de **Inserir célula** aceita até 4 dígitos e
+tem 100 px, largura suficiente para o limite atual.
+
+Aplicado em `src/app/Main.cpp`: fonte dos botões com faixa consistente de 12–16
+px, respeitando a escala da janela; seed ampliada para 196 px e controles da
+mesma linha redistribuídos; painéis Tocando a grade e Entrada única ampliados
+para as mesmas margens dos demais; pan aumentado para 64 px, com mixer
+realinhado; cinco linhas da grade passam a ter 20 px com passo de 24 px (4 px
+livres entre elas), atualizando desenho, hit-testing e seleção de canal. A grade ganha
+10 px de altura, compensados na altura do gráfico de áudio. A linha de inserção
+permanece em 100 px porque já comporta os quatro dígitos aceitos.
+
+Validação desta auditoria: build Release `risco_app` concluído em 29 nov. 2026,
+04:58 CET, com um job; `git diff --check` passou. Binário em
+`/tmp/risco-screenshot-build/risco_app_artefacts/Release/Risco`, SHA-256
+`7868ed7798f80a13f9556a88c35f0a72e51a60fd4bf994d6bf1f67ff962bf0e0`.
+A interface não foi aberta nesta sessão, então o resultado visual final e a
+leitura em 1024×720 ainda precisam de conferência do autor. Próximo passo: abrir
+o Risco compilado, conferir os rótulos em PT/EN/FR/ES, os cinco pans e a grade
+em tamanhos de janela distintos.
+
+**Complemento de legibilidade e mixer — 29 nov. 2026.** Os seletores dos cinco
+canais agora mostram os seis papéis por extenso em PT/EN/FR/ES (incluindo
+Harmonia, Melodia, Harmony, Melody, Harmonie e Mélodie), em caixas de 124 px.
+O começo da linha do tempo foi deslocado para preservar esse espaço; a área
+horizontal da grade foi reduzida em 80 px e o mixer continua dentro do painel.
+O pan deixou o knob estreito e virou barra horizontal de 96 px, com marca
+central, preenchimento direcional e valor L/C/R ao lado. O seletor de fontes
+para reuso apresenta 16 resultados por página, mantendo busca, pré-escuta e
+importação. Validação: build Release de `risco_app` concluído com um job em 29
+nov. 2026; `git diff --check` passou. Binário em
+`/tmp/risco-screenshot-build/risco_app_artefacts/Release/Risco`, SHA-256
+`91cf8160efe6faf6c6fea34f784b2631c9d67d6945b6646322e31c6425548bbe`. Ainda
+falta inspeção visual real em PT/EN/FR/ES e em escala de janela reduzida.
+
+Na revisão seguinte, o autor pediu uma barra de pan um pouco mais curta. A
+largura passou de 96 para 84 px no layout, com o centro mantido no mesmo ponto
+e o cabeçalho alinhado à barra.
+
+Na conferência em 1024 × 720, os botões FX ficavam além da borda da grade.
+A coluna passou a seguir a borda interna do painel, com 6 px de margem no
+layout. O mixer foi realinhado para dar espaço ao valor do pan. O trilho é
+desenhado de um extremo a outro com as mesmas posições que o controle usa
+ao arrastar. O Release compilou e a captura em 1024 × 720 confirmou os cinco
+botões dentro do painel, os nomes dos canais por extenso em português e os
+cinco trilhos visíveis.
+
+Na rodada seguinte, o autor observou rótulos com tamanhos diferentes entre
+a janela pequena e a maximizada. Botões e seletores passaram a usar tamanhos
+constantes, com fonte proporcional nos botões e mais espaço nas linhas. A
+janela menor mostra `PT` no seletor e os botões principais por extenso. O
+cursor do leitor usa o mesmo traço vertical da Entrada única, sem as marcas
+nas pontas. Build Release e inspeção visual em português concluídos em
+1024 × 720 e 1920 × 1006.
+
+## Medições de saída no painel de forma de onda — 29 nov. 2026
+
+O autor relatou que a linha de métricas rápidas (saída, RMS, limiter e LUFS) se
+misturava à onda e parecia tremer. Ela foi movida para uma faixa fixa no rodapé
+do painel; os valores agora usam campos numéricos monoespaçados de largura fixa,
+mantendo o alinhamento quando mudam. O resumo da onda e do zoom foi deslocado
+para uma pequena etiqueta no topo do gráfico. Validação: build Release
+`risco_app` recompilado com um job; `git diff --check` passou. A conferência
+visual pelo autor continua pendente. Build Release recompilado em 29 nov. 2026,
+12:56 CET, com um job; `git diff --check` passou. Binário em
+`/tmp/risco-screenshot-build/risco_app_artefacts/Release/Risco`, SHA-256
+`59fb0c87fa743062acf52eb1fb5b84a2a253c5f0d6b2f92e9113edb6375fd78a`.

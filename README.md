@@ -67,6 +67,23 @@ Full-track event cells have a dedicated persisted kind in `.risco` V78,
 separating generated track events from ordinary formula-event cells. Projects
 V1–V77 remain readable and their cell kinds are inferred from their saved
 payloads.
+Full-track generator V10 expands the linked composition grammar: eight
+rhythmic profiles with additional syncopated events, more melodic contour
+choices, related-scale excursions at medium/high surprise, five texture
+behaviors, more channel combinations, seed-distributed delay/reverb/grain, and
+within-part dynamic arcs. A full-track proposal folds the current audio output,
+formula/audio settings, cell bank, local and loaded formula catalogs, and
+reindexed project library into its effective seed. It can also take up to two
+motifs from that repertoire, recombine them across sections, transform their
+returns, and preserve source credits. A bounded comparison favors proposals
+whose opening motif differs from material already in the bank. The effective
+seed, material and provenance are saved; V1–V9 track recipes retain their
+previous behavior.
+
+Open **Tasks** to follow generation while you play. When a track is ready,
+**Play** starts playback and **Review** opens the proposal for editing or saving.
+For an album, **Play track** lets you choose a generated project before
+exporting WAVs. Completed WAV exports can be opened from the same panel.
 
 ## Generative albums
 

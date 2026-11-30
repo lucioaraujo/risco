@@ -4,6 +4,22 @@ Este fluxograma separa três coisas que aparecem juntas na interface: **criar e
 ouvir material**, **guardá-lo no banco da música** e **colocá-lo na grade**, que
 é o que toca em Tocar música.
 
+O gráfico inferior mostra a saída durante a reprodução. Ao parar, ele volta
+a mostrar a onda arquivada da célula selecionada, quando houver uma.
+
+**Repositório de funções** abre a lista de fórmulas com busca e filtro de
+origem. **Ouvir 4 s** permite comparar as fórmulas antes de usar. **Selecionar**
+deixa a escolha pronta para o botão **Reusar**, enquanto **Reusar na grade**
+insere a fórmula diretamente. Enter leva da busca à lista. Na lista, Enter
+inicia a pré-escuta e as setas mudam a seleção. A ficha mostra autor, licença,
+origem e identificador quando estão disponíveis.
+
+**Projetos** abre o repertório de células de outros arquivos `.risco`. Em
+**Fontes**, adicione ou reindexe projetos e crie grupos. Use a busca e o filtro
+para encontrar uma célula. **Ouvir** toca a prévia com o BPM e o compasso da
+sessão. **Importar para o banco** guarda a célula com sua procedência. Depois,
+**Inserir célula** permite colocá-la na grade.
+
 Versão visual pronta para abrir ou imprimir: [FLUXO_RISCO.pdf](FLUXO_RISCO.pdf).
 O arquivo vetorial editável está em [resources/FLUXO_RISCO.svg](resources/FLUXO_RISCO.svg).
 O diagrama abaixo incorpora o incremento V33 (20 nov. 2026); PDF/SVG ainda
@@ -12,7 +28,7 @@ representam o marco anterior e não mostram os novos menus/FX.
 ```mermaid
 flowchart TD
     TXT[Texto digitado] --> READ[Leitura / glifo<br/>original, contorno, ritmo, intensidade, reverso]
-    READ --> LIVE[Ouvir texto/desenho<br/>ao vivo nos stems, fora da grade]
+    READ --> LIVE[Ouvir entrada<br/>ao vivo nos stems, em paralelo à grade]
     DRAW[Desenho / glifo] --> LIVE
     DEST[Escolher Stem 1–5<br/>melodia, harmonia, baixo, ritmo, textura] --> SAVEINPUT
     TXT --> SAVEINPUT[Guardar célula<br/>papel acompanha o canal escolhido]
@@ -23,7 +39,7 @@ flowchart TD
 
     TXT --> SEED[Origem do seed]
     DRAW --> SEED
-    NUM[Número digitado] --> SEED
+    NUM[Número digitado ou sorteado com Nova seed] --> SEED
     SEED --> GEN[Gerar + tocar<br/>máquina cria fórmula Bytebeat]
     GEN --> FORMULA_LIVE[Bytebeat ao vivo<br/>contador t contínuo]
     GEN --> AUTO_SAVE[A cada fórmula gerada:<br/>banco + ocorrência na grade]
@@ -78,7 +94,12 @@ flowchart TD
   também tenta arquivar a fórmula no repositório local.
 - **Faixa completa** propõe uma peça editável nos cinco canais. Escolha
   **Por partes** para alternar conjuntos de canais ou **Contínuo** para
-  preencher os cinco. A revisão indica as entradas por
+  preencher os cinco. Enquanto o Risco calcula a faixa em segundo plano,
+  o rodapé mostra a porcentagem e o instrumento continua tocável.
+  Ao concluir, abra **Tarefas** e clique em **Tocar** na linha da faixa.
+  **Revisar** abre a proposta para editar ou salvar. O botão **Faixa pronta**
+  também dá acesso a essas ações e permite gerar outra faixa.
+  A revisão indica as entradas por
   compasso e permite ouvir a proposta antes de salvar. O motivo do texto entra
   pela melodia, o do desenho entra pela textura e ambos podem voltar em outra
   pista. Na revisão, **Nova seed** cria outra proposta com o mesmo motivo e
@@ -115,6 +136,15 @@ flowchart TD
   lista os BPMs por seção; a seed de cada faixa escolhe o contorno sobre o BPM
   planejado para o álbum. **Renderizar WAVs** abre a pasta
   do manifesto e gera os arquivos de áudio.
+- **Tarefas**, no rodapé, mostra as barras da faixa completa, dos projetos do
+  álbum e dos WAVs. O painel pode ficar aberto durante a execução do
+  instrumento e indica conclusão, falha ou cancelamento. Em **Projetos do
+  álbum**, **Tocar faixa** abre a lista de faixas prontas. A escuta usa os
+  projetos do álbum e já funciona antes da exportação em WAV. **Parar** encerra
+  a escuta. Na linha **WAVs do álbum**, escolha um arquivo para abrir no
+  reprodutor do sistema ou abra a pasta da exportação. **Cancelar** interrompe
+  a tarefa selecionada. As etapas do álbum
+  já registradas no manifesto ficam disponíveis para retomada.
 - **Fórmula digitada** precisa de Compilar fórmula; Ouvir fórmula toca a
   expressão ao vivo. Guardar célula a põe no banco. Com REC armado, aplicar uma
   fórmula também a registra na performance e na grade.

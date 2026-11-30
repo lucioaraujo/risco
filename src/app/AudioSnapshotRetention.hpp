@@ -13,11 +13,12 @@ template <typename Snapshot>
 void pruneInactiveAudioSnapshots(std::vector<std::unique_ptr<Snapshot>>& snapshots,
                                  const Snapshot* activeSnapshot,
                                  bool audioCallbackIdle,
-                                 std::size_t threshold) {
+                                 std::size_t threshold,
+                                 const Snapshot* liveSnapshot = nullptr) {
     if (!audioCallbackIdle || snapshots.size() <= threshold) return;
     snapshots.erase(std::remove_if(snapshots.begin(), snapshots.end(),
-        [activeSnapshot](const auto& snapshot) {
-            return snapshot.get() != activeSnapshot;
+        [activeSnapshot, liveSnapshot](const auto& snapshot) {
+            return snapshot.get() != activeSnapshot && snapshot.get() != liveSnapshot;
         }), snapshots.end());
 }
 

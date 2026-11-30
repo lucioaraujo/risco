@@ -128,11 +128,14 @@ SongPlayback prepareSongPlayback(const Song& song) {
         target.repeats = placement.repeats;
         if (target.duration <= 0.0 || !std::isfinite(target.duration)) continue;
         target.durationBeats = target.duration * playback.baseBpm / 60.0;
-        target.playLength = placement.lengthBeats > 0
-            ? placementLengthSeconds(song, placement)
-            : target.duration * placement.repeats;
         target.playLengthBeats = placement.lengthBeats > 0
             ? placement.lengthBeats : target.durationBeats * placement.repeats;
+        if (placement.lengthBeats > 0)
+            target.playLength = placementLengthSeconds(song, placement);
+        else if (playback.tempoChangeCount > 0 && !target.bytebeatFormula)
+            target.playLength = playbackBeatToSeconds(playback, target.startBeat + target.playLengthBeats) - target.start;
+        else
+            target.playLength = target.duration * placement.repeats;
         playback.end = std::max(playback.end, target.start + target.playLength);
         ++playback.count;
     }

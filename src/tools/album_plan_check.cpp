@@ -8,6 +8,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <memory>
 #include <set>
@@ -58,6 +59,62 @@ bool contourAndTrackGeneration() {
             generated.cellCount != generated.placementCount) return false;
     }
     return true;
+}
+
+bool generatedAlbumProjectsReopen() {
+    risco::AlbumPlanRequest request;
+    request.seed = 7907722193493603284ULL;
+    request.trackCount = 2;
+    request.centerBpm = 224.0;
+    request.tempoSpread = 15.0;
+    request.contour = risco::AlbumTempoContour::rising;
+    request.profile = risco::AlbumMusicProfile::contrasting;
+    request.arrangeByParts = true;
+    request.generatorVersion = 9;
+    risco::AlbumPlan plan;
+    if (!risco::makeAlbumPlan(request, plan)) return false;
+    auto song = std::make_unique<risco::Song>();
+    for (int i = 0; i < plan.count; ++i) {
+        std::string project;
+        if (!risco::generateAlbumTrack(plan, i, *song) || !serialize(*song, project)) return false;
+        std::istringstream input(project);
+        if (!risco::loadSong(input, *song) ||
+            !risco::albumTrackMatchesProject(plan.tracks[static_cast<size_t>(i)], *song)) {
+            std::cerr << "could not reopen generated album track " << (i + 1) << '\n';
+            return false;
+        }
+        const auto playback = std::make_unique<risco::SongPlayback>(risco::prepareSongPlayback(*song));
+        const auto seconds = risco::albumTrackDurationSeconds(plan.tracks[static_cast<size_t>(i)]);
+        if (std::abs(playback->end - seconds) > 1.0e-8) {
+            std::cerr << "playback duration differs from generated album track " << (i + 1) << '\n';
+            return false;
+        }
+    }
+    risco::AlbumManifest manifest;
+    std::ostringstream encoded;
+    if (!risco::createAlbumManifest(plan, "Duration check", manifest) ||
+        !risco::recordAlbumProject(manifest, 1, "track-02.risco") ||
+        !risco::saveAlbumManifest(encoded, manifest)) return false;
+    const auto& track = manifest.tracks[1];
+    auto oldPlan = track.plan;
+    oldPlan.durationBars = 64;
+    const auto oldDuration = risco::albumTrackDurationSeconds(oldPlan);
+    const auto durationField = [](double seconds) {
+        std::ostringstream field;
+        field << "\"track-02.risco\" \"\" " << std::setprecision(17) << seconds << ' ';
+        return field.str();
+    };
+    auto olderFormat = encoded.str();
+    const auto corrected = durationField(track.plannedSeconds);
+    const auto offset = olderFormat.find(corrected);
+    if (offset == std::string::npos || oldDuration == track.plannedSeconds) return false;
+    olderFormat.replace(offset, corrected.size(), durationField(oldDuration));
+    risco::AlbumManifest restored;
+    std::istringstream previous(olderFormat);
+    return risco::loadAlbumManifest(previous, restored) &&
+           restored.tracks[1].plannedSeconds == track.plannedSeconds &&
+           restored.tracks[1].projectFile == track.projectFile &&
+           restored.tracks[1].state == track.state;
 }
 
 bool invalidRequestsAreTransactional() {
@@ -275,7 +332,7 @@ int main(int argc, char** argv) {
         std::cerr << "usage: risco_album_plan_check [new-fixture-directory [contrast]]\n";
         return 2;
     }
-    if (!contourAndTrackGeneration() || !invalidRequestsAreTransactional() ||
+    if (!contourAndTrackGeneration() || !generatedAlbumProjectsReopen() || !invalidRequestsAreTransactional() ||
         !musicallyDistinctTracksAreReproducible() ||
         !perTrackProfilesAreAppliedDeterministically() || !sharedDrawingMotifChangesVoice() ||
         !sourceMotifUsesDevelopedGeneratorInNewAlbums()) {

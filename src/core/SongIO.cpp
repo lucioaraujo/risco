@@ -224,7 +224,7 @@ bool saveSong(std::ostream& out, const Song& song,
                                        cell.formulaOrigin.parentA != 0 ||
                                        cell.formulaOrigin.parentB != 0)) ||
             !safeText(cell.formulaOrigin.author, 128) ||
-            !safeText(cell.formulaOrigin.source, 256) ||
+            !safeText(cell.formulaOrigin.source, cell.formulaOrigin.sourceByteLimit()) ||
             !safeText(cell.formulaOrigin.sourceId, 64) ||
             !safeText(cell.formulaOrigin.license, 64) ||
             (cell.formulaOrigin.parentA != 0 && !findCell(song, cell.formulaOrigin.parentA)) ||
@@ -385,7 +385,9 @@ bool saveSong(std::ostream& out, const Song& song,
             << ' ' << int(cell.formulaEventPhrase) << ' ' << int(cell.formulaScale)
             << ' ' << int(cell.formulaTonic) << ' ' << int(cell.formulaMotion)
             << ' ' << cell.formulaEvents.count
+            << std::setprecision(std::numeric_limits<double>::max_digits10)
             << ' ' << cell.formulaEvents.end << ' ' << cell.formulaEvents.repeatPeriod
+            << std::setprecision(9)
             << ' ' << cell.formulaEventBpm << ' ' << unsigned(cell.phraseSectionMask)
             << ' ' << cell.formulaProgression << ' ' << cell.formulaHarmonicBars << ' ' << cell.formulaSwing;
         if (version78) out << ' ' << static_cast<unsigned>(cell.kind);
@@ -416,7 +418,9 @@ bool saveSong(std::ostream& out, const Song& song,
         }
         for (int n = 0; n < cell.formulaEvents.count; ++n) {
             const auto& note = cell.formulaEvents.notes[static_cast<size_t>(n)];
-            out << "N " << note.start << ' ' << note.duration << ' ' << note.frequency
+            out << std::setprecision(std::numeric_limits<double>::max_digits10)
+                << "N " << note.start << ' ' << note.duration << std::setprecision(9)
+                << ' ' << note.frequency
                 << ' ' << note.gain << ' ' << int(note.role) << ' ' << note.pulseDuty << '\n';
         }
     }
@@ -932,7 +936,7 @@ static bool loadSongImpl(std::istream& in, Song& destination,
                 !safeText(cell.name, 128) ||
                 !safeText(cell.inscription.ascii, Cell::maxTextBytes) ||
                 !safeText(cell.formulaOrigin.author, 128) ||
-                !safeText(cell.formulaOrigin.source, 256) ||
+                !safeText(cell.formulaOrigin.source, cell.formulaOrigin.sourceByteLimit()) ||
                 !safeText(cell.formulaOrigin.sourceId, 64) ||
                 !safeText(cell.formulaOrigin.license, 64) ||
                 strokeCount < 0 || strokeCount > int(cell.inscription.strokes.size()) ||
@@ -1054,6 +1058,17 @@ static bool loadSongImpl(std::istream& in, Song& destination,
                 !complete(parser) || tag != "N" || roleValue < int(VoiceRole::lead) ||
                 roleValue > int(VoiceRole::harmony)) return false;
             note.role = static_cast<VoiceRole>(roleValue);
+            // Older writers rounded the start, duration and end independently to
+            // nine significant digits. Recover rounding at the end of the cell.
+            const auto end = cell.formulaEvents.end;
+            const auto noteEnd = note.start + note.duration;
+            const auto rounding = 1.0e-8 * std::max(1.0, end);
+            if (std::isfinite(end) && note.start < end &&
+                noteEnd > end && noteEnd - end <= rounding) {
+                note.duration = end - note.start;
+                if (note.start + note.duration > end)
+                    note.duration = std::nextafter(note.duration, 0.0);
+            }
         }
         if (!validCellKind(cell) || !validFormulaEvents(cell) ||
             (cell.formulaEventPhrase && !cell.bytebeatFormula)) return false;

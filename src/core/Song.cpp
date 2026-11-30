@@ -169,7 +169,7 @@ std::uint32_t storeFormulaCell(Song& song, std::string expression, std::string n
     if (expression.empty() || expression.size() > 128 ||
         expression.find_first_of("\r\n\0", 0, 3) != std::string::npos ||
         name.size() > 128 || name.find_first_of("\r\n\0", 0, 3) != std::string::npos ||
-        origin.author.size() > 128 || origin.source.size() > 256 ||
+        origin.author.size() > 128 || origin.source.size() > origin.sourceByteLimit() ||
         origin.sourceId.size() > 64 || origin.license.size() > 64 ||
         origin.author.find_first_of("\r\n\0", 0, 3) != std::string::npos ||
         origin.source.find_first_of("\r\n\0", 0, 3) != std::string::npos ||

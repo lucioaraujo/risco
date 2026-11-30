@@ -31,8 +31,11 @@ bool trackIsCompleteAndReproducible() {
     auto& repeated = *repeatedStorage;
     auto& different = *differentStorage;
     constexpr std::uint64_t seed = 0x72d4010abc309e55ULL;
+    int reports = 0;
     if (!risco::generateSeedTrack(seed, first) ||
-        !risco::generateSeedTrack(seed, repeated) ||
+        !risco::generateSeedTrack(seed, risco::SeedTrackOptions{}, repeated,
+            [&](int completed, int total) { return total == 16 && completed == reports++; }) ||
+        reports != 17 ||
         !risco::generateSeedTrack(seed + 1, different)) {
         std::cerr << "could not generate three continuous tracks\n";
         return false;
@@ -40,7 +43,7 @@ bool trackIsCompleteAndReproducible() {
     std::string firstText, repeatedText, differentText;
     if (!save(first, firstText) || !save(repeated, repeatedText) ||
         !save(different, differentText) || firstText != repeatedText ||
-        firstText == differentText || firstText.rfind("RISCO_SONG_V76\n", 0) != 0 ||
+        firstText == differentText || firstText.rfind("RISCO_SONG_V78\n", 0) != 0 ||
         first.cellCount != 80 || first.placementCount != 80 || first.bpm < 88 || first.bpm > 132) {
         std::cerr << "continuous track format, counts or seed repeatability differed\n";
         return false;
@@ -90,6 +93,15 @@ bool trackIsCompleteAndReproducible() {
     std::string before, after;
     if (!save(unchanged, before) || risco::generateSeedTrack(0, unchanged) ||
         !save(unchanged, after) || before != after) return false;
+    int lastCompleted = -1;
+    if (risco::generateSeedTrack(seed, risco::SeedTrackOptions{}, unchanged,
+            [&](int completed, int) {
+                lastCompleted = completed;
+                return completed < 2;
+            }) || lastCompleted != 2 || !save(unchanged, after) || before != after) {
+        std::cerr << "cancelled track changed the destination or kept composing\n";
+        return false;
+    }
     return true;
 }
 
@@ -409,6 +421,39 @@ bool archDynamicsSurvivesGenerationAndSave() {
            save(*regenerated, repeated) && repeated == saved;
 }
 
+bool trackPreservesExtendedRepertoireRecipe() {
+    risco::SeedTrackOptions options;
+    options.generatorVersion = 10;
+    options.arrangeByParts = true;
+    options.form = risco::SeedTrackForm::collage;
+    options.material = risco::SeedTrackMaterial::drawing;
+    options.materialSeed = 14815068864426712030ULL;
+    options.contextFingerprint = 17241616212518477001ULL;
+    options.borrowedMotifCount = 2;
+    options.borrowedFingerprints = {17819286142201817514ULL, 12872643314506933115ULL};
+    options.motif.notes = {{{0, 0}, {2, 24}, {5, -24}, {7, 10}, {12, -3}}};
+    options.motif.count = 5;
+    options.motifStem = 4;
+    options.motifReturnStem = 0;
+    options.motifReturn = risco::SeedTrackMotifReturn::mirror;
+    options.borrowedMotifs = {options.motif, options.motif};
+    options.borrowedProvenance = "author=Fixture; source=Repertoire";
+    options.partEdits[0].tempoOffset = 12;
+    const auto generated = std::make_unique<risco::Song>();
+    constexpr std::uint64_t seed = 645301289;
+    if (risco::seedTrackOrigin(options).source.size() <= 256 ||
+        !risco::generateSeedTrack(seed, options, *generated)) return false;
+    std::string saved;
+    if (!save(*generated, saved)) return false;
+    std::istringstream input(saved);
+    const auto loaded = std::make_unique<risco::Song>();
+    risco::SeedTrackOptions restored;
+    return risco::loadSong(input, *loaded) && risco::seedTrackOptionsFromSong(*loaded, restored) &&
+           restored.borrowedMotifs == options.borrowedMotifs &&
+           restored.borrowedProvenance == options.borrowedProvenance &&
+           restored.partEdits[0].tempoOffset == options.partEdits[0].tempoOffset;
+}
+
 bool consecutiveGeneratedTracksRemainPlayableAfterSave() {
     risco::SeedTrackOptions options{108.0, 32, risco::SeedTrackForm::arc, 1};
     options.generatorVersion = 2;
@@ -469,6 +514,10 @@ int main(int argc, char** argv) {
     }
     if (!archDynamicsSurvivesGenerationAndSave()) {
         std::cerr << "arch dynamics generation/persistence check failed\n";
+        return 1;
+    }
+    if (!trackPreservesExtendedRepertoireRecipe()) {
+        std::cerr << "extended repertoire recipe check failed\n";
         return 1;
     }
     if (!consecutiveGeneratedTracksRemainPlayableAfterSave()) {

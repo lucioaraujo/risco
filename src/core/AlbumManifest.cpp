@@ -378,6 +378,17 @@ bool loadAlbumManifest(std::istream& in, AlbumManifest& manifest) {
         item.state = static_cast<AlbumTrackState>(state);
         item.hasMeasurements = measurements == 1;
         if (item.plan != candidate.plan.tracks[static_cast<size_t>(index)]) return false;
+        const double planned = albumTrackDurationSeconds(item.plan);
+        if (!std::isfinite(item.plannedSeconds)) return false;
+        if (std::abs(item.plannedSeconds - planned) > 1.0e-8) {
+            // V12 and V13 could store a duration calculated for the default 64 bars.
+            if ((!generatorV8 && !generatorV9) || !byParts || bars == 64) return false;
+            auto oldPlan = item.plan;
+            oldPlan.durationBars = 64;
+            if (std::abs(item.plannedSeconds - albumTrackDurationSeconds(oldPlan)) > 1.0e-8)
+                return false;
+            item.plannedSeconds = planned;
+        }
     }
     if (in.peek() != std::char_traits<char>::eof() || !validManifest(candidate)) return false;
     manifest = std::move(candidate);

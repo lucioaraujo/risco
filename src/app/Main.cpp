@@ -22,9 +22,12 @@
 #include "AudioSnapshotRetention.hpp"
 #include "AlbumGenerationJob.hpp"
 #include "AlbumRenderJob.hpp"
+#include "BackgroundTaskPanel.hpp"
 #include "HelpReader.hpp"
 #include "RecoveryJob.hpp"
 #include "ProjectLibrary.hpp"
+#include "FormulaBrowser.hpp"
+#include "ProjectBrowser.hpp"
 #include "../tools/RecoveryCheck.hpp"
 #include <algorithm>
 #include <array>
@@ -38,6 +41,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -85,9 +89,9 @@ constexpr std::array<std::uint32_t, 6> graffitiColours{
     0xffc9a2ff, 0xffffac68, 0xffff8dc5};
 constexpr std::uint32_t crossedGraffitiColour = 0xffff5f78;
 constexpr int formulaEditorX = 20;
-constexpr int formulaEditorWidth = 660;
+constexpr int formulaEditorWidth = 645;
 struct ControlBand { int x, y, width, height; };
-constexpr ControlBand seedBand{12, 51, 856, 38};
+constexpr ControlBand seedBand{12, 51, 888, 38};
 constexpr ControlBand liveBand{12, 91, 1256, 38};
 constexpr ControlBand bankBand{12, 130, 1014, 36};
 constexpr ControlBand formulaBand{12, 168, 1256, 70};
@@ -103,7 +107,6 @@ constexpr int formulaSecondRowY = formulaFirstRowY + controlHeight + 4;
 class RiscoRetroLookAndFeel final : public juce::LookAndFeel_V4 {
 public:
     void setFontStyle(int style) noexcept { fontStyle = std::clamp(style, 0, 2); }
-    void setUiScale(float scale) noexcept { uiScale = std::clamp(scale, 0.75f, 2.0f); }
     RiscoRetroLookAndFeel() {
         setColour(juce::TextButton::buttonColourId, juce::Colour(0xff347b9a));
         setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff3b91a4));
@@ -116,27 +119,78 @@ public:
         setColour(juce::TextEditor::outlineColourId, juce::Colour(0xff377a96));
         setColour(juce::TextEditor::textColourId, juce::Colour(0xff17384d));
     }
-    juce::Font getTextButtonFont(juce::TextButton&, int height) override {
-        return font(float(height) * 0.50f, juce::Font::bold);
+    juce::Font getTextButtonFont(juce::TextButton&, int) override {
+        return fontStyle == 0 ? font(12.5f, juce::Font::bold)
+                              : juce::Font(juce::FontOptions("DejaVu Sans", 12.5f, juce::Font::bold));
+    }
+    void drawButtonText(juce::Graphics& g, juce::TextButton& button, bool, bool) override {
+        g.setFont(getTextButtonFont(button, button.getHeight()));
+        g.setColour(button.findColour(button.getToggleState() ? juce::TextButton::textColourOnId
+                                                            : juce::TextButton::textColourOffId)
+                        .withMultipliedAlpha(button.isEnabled() ? 1.0f : 0.5f));
+        g.drawText(button.getButtonText(), button.getLocalBounds().reduced(2, 0),
+                   juce::Justification::centred, true);
     }
     juce::Font getComboBoxFont(juce::ComboBox&) override {
-        const float compactFont = uiScale < 0.9f ? 14.0f : 15.0f;
-        return font(compactFont * uiScale, juce::Font::plain);
+        return font(13.0f, juce::Font::plain);
     }
-    void drawComboBox(juce::Graphics& g, int width, int height, bool buttonDown,
-                      int buttonX, int buttonY, int buttonW, int buttonH,
-                      juce::ComboBox& box) override {
-        juce::LookAndFeel_V4::drawComboBox(g, width, height, buttonDown,
-                                           buttonX, buttonY, buttonW, buttonH, box);
+    void drawComboBox(juce::Graphics& g, int width, int height, bool,
+                      int, int, int, int, juce::ComboBox& box) override {
+        const auto bounds = juce::Rectangle<float>(float(width), float(height));
+        g.setColour(box.findColour(juce::ComboBox::backgroundColourId));
+        g.fillRoundedRectangle(bounds, 3.0f);
+        g.setColour(box.findColour(juce::ComboBox::outlineColourId));
+        g.drawRoundedRectangle(bounds.reduced(0.5f), 3.0f, 1.0f);
+        const float cx = float(width) - float(comboArrowWidth) * 0.5f;
+        const float cy = float(height) * 0.5f;
+        juce::Path arrow;
+        arrow.startNewSubPath(cx - 5.0f, cy - 2.0f);
+        arrow.lineTo(cx, cy + 2.0f);
+        arrow.lineTo(cx + 5.0f, cy - 2.0f);
+        g.setColour(box.findColour(juce::ComboBox::arrowColourId)
+                        .withAlpha(box.isEnabled() ? 0.9f : 0.25f));
+        g.strokePath(arrow, juce::PathStrokeType(1.5f));
         if (box.hasKeyboardFocus(true)) {
             g.setColour(juce::Colour(0xffb4f0f4));
-            g.drawRoundedRectangle(juce::Rectangle<float>(0.8f, 0.8f,
-                float(width) - 1.6f, float(height) - 1.6f), 3.0f, 1.6f);
+            g.drawRoundedRectangle(bounds.reduced(0.8f), 3.0f, 1.6f);
         }
     }
     void positionComboBoxText(juce::ComboBox& box, juce::Label& label) override {
-        juce::LookAndFeel_V4::positionComboBoxText(box, label);
+        label.setBounds(0, 1, std::max(0, box.getWidth() - comboArrowWidth), box.getHeight() - 2);
+        label.setBorderSize(juce::BorderSize<int>(0, 5, 0, 1));
+        label.setFont(getComboBoxFont(box));
         label.setMinimumHorizontalScale(1.0f);
+    }
+    void drawLinearSlider(juce::Graphics& graphics, int x, int y, int width, int height,
+                          float sliderPos, float minSliderPos, float maxSliderPos,
+                          juce::Slider::SliderStyle style, juce::Slider& slider) override {
+        if (style != juce::Slider::LinearHorizontal || slider.getComponentID() != "stem-pan") {
+            juce::LookAndFeel_V4::drawLinearSlider(graphics, x, y, width, height,
+                sliderPos, minSliderPos, maxSliderPos, style, slider);
+            return;
+        }
+        const float radius = std::max(5.0f, std::min(6.0f, float(height) * 0.30f));
+        const float left = slider.getPositionOfValue(slider.getMinimum());
+        const float right = slider.getPositionOfValue(slider.getMaximum());
+        const float centreY = float(y) + float(height) * 0.5f;
+        const juce::Rectangle<float> track(left, centreY - 2.5f, right - left, 5.0f);
+        graphics.setColour(slider.findColour(juce::Slider::trackColourId));
+        graphics.fillRoundedRectangle(track, 2.5f);
+        graphics.setColour(juce::Colour(0xff80a5b4).withAlpha(0.68f));
+        graphics.drawRoundedRectangle(track, 2.5f, 0.8f);
+        const float centreX = (left + right) * 0.5f;
+        graphics.setColour(juce::Colour(0xffdce6ec).withAlpha(0.9f));
+        graphics.drawVerticalLine(juce::roundToInt(centreX), centreY - 5.0f, centreY + 5.0f);
+        graphics.setColour(juce::Colour(0xff56d6ad));
+        const auto active = juce::Rectangle<float>(std::min(centreX, sliderPos), centreY - 2.0f,
+                                                    std::abs(sliderPos - centreX), 4.0f);
+        graphics.fillRoundedRectangle(active, 2.0f);
+        const juce::Rectangle<float> thumb(radius * 2.0f, radius * 2.0f);
+        const auto knob = thumb.withCentre({std::clamp(sliderPos, left, right), centreY});
+        graphics.setColour(slider.findColour(juce::Slider::thumbColourId));
+        graphics.fillEllipse(knob);
+        graphics.setColour(juce::Colour(0xfff1f6f7));
+        graphics.drawEllipse(knob, 1.0f);
     }
     void drawButtonBackground(juce::Graphics& g, juce::Button& button,
                               const juce::Colour&, bool highlighted, bool down) override {
@@ -151,6 +205,7 @@ public:
         }
     }
 private:
+    static constexpr int comboArrowWidth = 19;
     juce::Font font(float size, int style) const {
         if (fontStyle == 0) return juce::Font(juce::FontOptions(size, style));
         const auto name = fontStyle == 1 ? juce::String("DejaVu Sans Mono")
@@ -158,7 +213,6 @@ private:
         return juce::Font(juce::FontOptions(name, size, style));
     }
     int fontStyle = 1;
-    float uiScale = 1.0f;
 };
 
 class HelpOverlay final : public juce::Component {
@@ -241,10 +295,10 @@ private:
                 utf8("Risco es un instrumento generativo de la familia RASGO, creado por Lúcio de Araújo. La escritura, el dibujo, los gestos y las funciones matemáticas se convierten en materia para componer y transformar sonido.\n\nLa interpretación puede guardar funciones y dibujos en células, organizarlos en la cuadrícula musical y recuperarlos o variarlos. Bytebeat directo evalúa una expresión a partir del contador continuo t y funciona a 8 bits; el selector de 8/16 bits controla la resolución de audio del motor de notas.\n\nEl proyecto está en desarrollo. Consulte TAREFAS.md para conocer su estado y sus límites.")
             },
             {
-                utf8("1. No quadro ENTRADA ÚNICA, digite um texto ou desenhe. Use Ouvir texto/desenho para escutar a entrada.\n2. No desenho, arraste até 12 traços. A altura e a inclinação dos pontos orientam as notas; a seed escolhe tonalidade e progressão.\n3. Para levar material à composição, escolha Stem: Melodia, Harmonia, Baixo, Ritmo ou Textura. Dê nome à célula e use Guardar célula. Com AUTO ligado, Inserir célula ou clicar numa área vazia escolhe tempo e canal; o clique define a referência temporal. Desligado, o seletor Stem e o tempo escolhido são manuais. Na escuta ao vivo, AUTO desenvolve as cinco camadas.\n4. Arraste uma célula na horizontal para mudar o tempo e na vertical para trocar de canal. Ajuste duração e repetições; Shift+arraste marca um loop.\n5. Tocar música executa a grade; o marcador âmbar mostra a posição. Início reinicia; REC inclui novas gerações; BPM e MASTER ajustam andamento e volume.\n\nRitmo reúne ataques curtos; Textura reúne camadas sustentadas. Os cinco canais têm volume, pan, mute, solo e efeitos próprios."),
-                utf8("1. In ENTRADA ÚNICA, type text or draw. Use Play text/drawing to hear the input.\n2. A drawing can contain up to 12 strokes. Point height and slope guide the notes; its seed selects a key and progression.\n3. To place material in the composition, choose Stem: Melody, Harmony, Bass, Rhythm or Texture. Name the cell and choose Store cell. With AUTO on, Insert cell or clicking an empty grid area chooses time and lane; your click gives the timing reference. When off, Stem and time are manual. In live listening, AUTO develops all five layers.\n4. Drag a cell horizontally to change its time and vertically to move it between channels. Set length and repeats; Shift+drag marks a loop.\n5. Play song runs the grid; the amber marker shows its position. Restart returns to the beginning; REC includes new generations; BPM and MASTER set tempo and volume.\n\nRhythm carries short attacks; Texture carries sustained layers. All five channels have independent volume, pan, mute, solo and effects."),
-                utf8("1. Saisissez un texte ou dessinez dans ENTRADA ÚNICA. Utilisez Écouter texte/dessin pour entendre l’entrée.\n2. Un dessin peut contenir jusqu’à 12 traits. La hauteur et l’inclinaison guident les notes ; la seed choisit tonalité et progression.\n3. Pour placer le matériau, choisissez Stem : Mélodie, Harmonie, Basse, Rythme ou Texture. Nommez la cellule et choisissez Guardar célula. Avec AUTO, Inserir célula ou un clic dans une case vide choisit le temps et la piste ; le clic sert de repère temporel. Sans AUTO, Stem et temps restent manuels. En écoute directe, AUTO développe les cinq couches.\n4. Faites glisser une cellule horizontalement pour changer son temps et verticalement pour changer de canal. Réglez durée et répétitions ; Maj+glisser marque une boucle.\n5. Tocar música joue la grille. Rythme porte des attaques courtes ; Texture porte des couches soutenues. Les cinq canaux disposent de volume, pan, mute, solo et effets indépendants."),
-                utf8("1. Escriba texto o dibuje en ENTRADA ÚNICA. Use Oír texto/dibujo para escuchar la entrada.\n2. Un dibujo puede tener hasta 12 trazos. La altura y la inclinación guían las notas; la seed elige tonalidad y progresión.\n3. Para poner material en la composición, elija Stem: Melodía, Armonía, Bajo, Ritmo o Textura. Nombre la célula y pulse Guardar célula. Con AUTO activo, Insertar célula o un clic en un área vacía elige tiempo y canal; el clic sirve como referencia temporal. Sin AUTO, Stem y tiempo son manuales. En la escucha en vivo, AUTO desarrolla las cinco capas.\n4. Arrastre una célula horizontalmente para cambiar el tiempo y verticalmente para cambiar de canal. Ajuste duración y repeticiones; Mayús+arrastrar marca un loop.\n5. Tocar música reproduce la cuadrícula. Ritmo lleva ataques cortos; Textura lleva capas sostenidas. Los cinco canales tienen volumen, pan, mute, solo y efectos independientes.")
+                utf8("1. No quadro ENTRADA ÚNICA, digite um texto ou desenhe. Use Ouvir entrada para escutar a entrada.\n2. No desenho, arraste até 12 traços. A altura e a inclinação dos pontos orientam as notas; a seed escolhe tonalidade e progressão.\n3. Para levar material à composição, escolha Stem: Melodia, Harmonia, Baixo, Ritmo ou Textura. Dê nome à célula e use Guardar célula. Com AUTO ligado, Inserir célula ou clicar numa área vazia escolhe tempo e canal; o clique define a referência temporal. Desligado, o seletor Stem e o tempo escolhido são manuais. Na escuta ao vivo, AUTO desenvolve as cinco camadas.\n4. Arraste uma célula na horizontal para mudar o tempo e na vertical para trocar de canal. Ajuste duração e repetições; Shift+arraste marca um loop.\n5. Tocar música executa a grade; o marcador âmbar mostra a posição. Início reinicia; REC inclui novas gerações; BPM e MASTER ajustam andamento e volume.\n\nRitmo reúne ataques curtos; Textura reúne camadas sustentadas. Os cinco canais têm volume, pan, mute, solo e efeitos próprios."),
+                utf8("1. In ENTRADA ÚNICA, type text or draw. Use Play input to hear the input.\n2. A drawing can contain up to 12 strokes. Point height and slope guide the notes; its seed selects a key and progression.\n3. To place material in the composition, choose Stem: Melody, Harmony, Bass, Rhythm or Texture. Name the cell and choose Store cell. With AUTO on, Insert cell or clicking an empty grid area chooses time and lane; your click gives the timing reference. When off, Stem and time are manual. In live listening, AUTO develops all five layers.\n4. Drag a cell horizontally to change its time and vertically to move it between channels. Set length and repeats; Shift+drag marks a loop.\n5. Play song runs the grid; the amber marker shows its position. Restart returns to the beginning; REC includes new generations; BPM and MASTER set tempo and volume.\n\nRhythm carries short attacks; Texture carries sustained layers. All five channels have independent volume, pan, mute, solo and effects."),
+                utf8("1. Saisissez un texte ou dessinez dans ENTRADA ÚNICA. Utilisez Écouter l’entrée pour entendre l’entrée.\n2. Un dessin peut contenir jusqu’à 12 traits. La hauteur et l’inclinaison guident les notes ; la seed choisit tonalité et progression.\n3. Pour placer le matériau, choisissez Stem : Mélodie, Harmonie, Basse, Rythme ou Texture. Nommez la cellule et choisissez Guardar célula. Avec AUTO, Inserir célula ou un clic dans une case vide choisit le temps et la piste ; le clic sert de repère temporel. Sans AUTO, Stem et temps restent manuels. En écoute directe, AUTO développe les cinq couches.\n4. Faites glisser une cellule horizontalement pour changer son temps et verticalement pour changer de canal. Réglez durée et répétitions ; Maj+glisser marque une boucle.\n5. Tocar música joue la grille. Rythme porte des attaques courtes ; Texture porte des couches soutenues. Les cinq canaux disposent de volume, pan, mute, solo et effets indépendants."),
+                utf8("1. Escriba texto o dibuje en ENTRADA ÚNICA. Use Oír entrada para escuchar la entrada.\n2. Un dibujo puede tener hasta 12 trazos. La altura y la inclinación guían las notas; la seed elige tonalidad y progresión.\n3. Para poner material en la composición, elija Stem: Melodía, Armonía, Bajo, Ritmo o Textura. Nombre la célula y pulse Guardar célula. Con AUTO activo, Insertar célula o un clic en un área vacía elige tiempo y canal; el clic sirve como referencia temporal. Sin AUTO, Stem y tiempo son manuales. En la escucha en vivo, AUTO desarrolla las cinco capas.\n4. Arrastre una célula horizontalmente para cambiar el tiempo y verticalmente para cambiar de canal. Ajuste duración y repeticiones; Mayús+arrastrar marca un loop.\n5. Tocar música reproduce la cuadrícula. Ritmo lleva ataques cortos; Textura lleva capas sostenidas. Los cinco canales tienen volumen, pan, mute, solo y efectos independientes.")
             },
             {
                 utf8("Bytebeat calcula valores de muestra directamente. t es el contador de muestras: una fórmula relaciona esse tiempo con operadores como +, *, >>, &, | y ^.\n\nExemplo para experimentar:\nt * ((t >> 5) | (t >> 8))\n\nOs deslocamentos agrupam mudanças em escalas temporais diferentes; a combinação cria pulsos, alturas e timbres. Pequenas alterações de constante ou operador podem mudar bastante o resultado.\n\nUma função guardada é também um objeto de composição: pode ser repetida, colocada em outra posição ou recombinada. Derivadas, integrais e sistemas dinâmicos ainda são pesquisa futura no Risco; o editor atual aceita a gramática Bytebeat descrita em README.md."),
@@ -254,7 +308,7 @@ private:
             }
         };
         static const juce::String tutorial[4] = {
-                utf8("FLUXO: DE ONDE VEM O SOM?\n\nTEXTO ou DESENHO ── Ouvir texto/desenho ──> SOM AO VIVO (fora da grade)\n       └── Guardar célula ──> BANCO ── Inserir célula ──> GRADE\n\nTEXTO / DESENHO / NÚMERO ── origem do seed ── Gerar + tocar\n       └──> NOVA FÓRMULA BYTEBEAT ──> som ao vivo\n                    └──> guardada no BANCO + colocada na GRADE\n\nFÓRMULA DIGITADA ── Compilar fórmula ── Ouvir fórmula (ao vivo)\n       ├── Guardar célula ──> BANCO; com REC, também entra na GRADE\n       └── Fórmula → notas ── pré-escuta; Guardar frase ──> célula no BANCO + GRADE\n\nBANCO = materiais guardados nesta música. GRADE = sequência de células que forma a música. Material no banco não toca na música completa até entrar na grade.\n\nPARA COMPOR: comece com uma célula curta; ouça a prévia, coloque-a na grade e ouça a música. Repita ou varie a célula para criar reconhecimento; acrescente outra para resposta ou contraste. Use BPM para mudar o pulso e arraste os blocos para escolher início e duração. Tocar música executa a grade; Salvar grava banco e grade no arquivo da performance. Salvar e Abrir abrem o seletor do sistema: escolha pasta e nome do arquivo; Salvar acrescenta .risco. Não há salvamento automático; use Salvar antes de fechar. O banco da música começa vazio em nova abertura; o repositório de fórmulas é local, persistente e independente. As cores da tela indicam ao vivo, gerar, banco e grade."),
+                utf8("FLUXO: DE ONDE VEM O SOM?\n\nTEXTO ou DESENHO ── Ouvir entrada ──> SOM AO VIVO (fora da grade)\n       └── Guardar célula ──> BANCO ── Inserir célula ──> GRADE\n\nTEXTO / DESENHO / NÚMERO ── origem do seed ── Gerar + tocar\n       └──> NOVA FÓRMULA BYTEBEAT ──> som ao vivo\n                    └──> guardada no BANCO + colocada na GRADE\n\nFÓRMULA DIGITADA ── Compilar fórmula ── Ouvir fórmula (ao vivo)\n       ├── Guardar célula ──> BANCO; com REC, também entra na GRADE\n       └── Fórmula → notas ── pré-escuta; Guardar frase ──> célula no BANCO + GRADE\n\nBANCO = materiais guardados nesta música. GRADE = sequência de células que forma a música. Material no banco não toca na música completa até entrar na grade.\n\nPARA COMPOR: comece com uma célula curta; ouça a prévia, coloque-a na grade e ouça a música. Repita ou varie a célula para criar reconhecimento; acrescente outra para resposta ou contraste. Use BPM para mudar o pulso e arraste os blocos para escolher início e duração. Tocar música executa a grade; Salvar grava banco e grade no arquivo da performance. Salvar e Abrir abrem o seletor do sistema: escolha pasta e nome do arquivo; Salvar acrescenta .risco. Não há salvamento automático; use Salvar antes de fechar. O banco da música começa vazio em nova abertura; o repositório de fórmulas é local, persistente e independente. As cores da tela indicam ao vivo, gerar, banco e grade."),
             utf8("QUICK START\n\nChoose the destination in Stem: Melody, Harmony, Bass, Rhythm or Texture. Type or draw, name the cell, choose Store cell, then click a row in the grid. Drag vertically to change channel and horizontally to change time. Rhythm carries short attacks; Texture carries sustained layers in a full track. All five channels have their own mixer and effects.") ,
             utf8("PRISE EN MAIN\n\nChoisissez la destination dans Stem : Mélodie, Harmonie, Basse, Rythme ou Texture. Écrivez ou dessinez, nommez la cellule, choisissez Guardar célula puis cliquez sur une ligne de la grille. Glissez verticalement pour changer de canal et horizontalement pour changer le temps. Rythme porte les attaques courtes ; Texture porte les couches soutenues. Les cinq canaux ont leur mixage et leurs effets.") ,
             utf8("INICIO RÁPIDO\n\nElija el destino en Stem: Melodía, Armonía, Bajo, Ritmo o Textura. Escriba o dibuje, nombre la célula, pulse Guardar célula y haga clic en una fila de la cuadrícula. Arrastre verticalmente para cambiar de canal y horizontalmente para cambiar el tiempo. Ritmo lleva ataques cortos; Textura lleva capas sostenidas. Los cinco canales tienen su propia mezcla y efectos.")
@@ -474,17 +528,17 @@ private:
             };
             text += "\n\n" + utf8(authorialGestureTips[language]);
             const char* libraryTips[] = {
-                "BIBLIOTECA MULTIPROJETO — No fim do banco, Indexar projetos externos permite escolher explicitamente até 8 arquivos .risco, 4 MiB cada. A leitura é sequencial; não varre pastas. Buscar no índice consulta nome, projeto, fórmula, autor, origem ou ID e mostra até 128 resultados. Escolha um candidato: Ouvir antes de importar usa BPM/compasso atuais e não altera banco/grade; Importar confirma só a célula no banco. O candidato continua acessível no menu até importar ou limpar. Proveniência, créditos/licença e IDs externos são conservados. Índice e candidato existem só nesta sessão; Limpar índice não apaga arquivos.",
-                "MULTI-PROJECT LIBRARY — At the end of the bank, Index external projects explicitly selects up to 8 .risco files, 4 MiB each. Reading is sequential and never scans folders. Search by name, project, formula, author, source or ID, up to 128 results. Choose a candidate: Listen before importing uses current BPM/meter without changing bank/grid; Import confirms that cell only. The candidate remains available until imported or cleared. Provenance, credits/license and external IDs are retained. Index and candidate last only for this session; clearing does not delete files.",
-                "BIBLIOTHÈQUE MULTIPROJET — En bas de la banque, Indexer des projets externes choisit explicitement jusqu’à 8 fichiers .risco de 4 MiB chacun. Lecture séquentielle, sans parcours de dossiers. Recherchez nom, projet, formule, auteur, source ou ID, jusqu’à 128 résultats. Choisissez un candidat : écouter avant import emploie BPM/mesure courants sans modifier banque/grille ; importer confirme cette cellule seule. Le candidat reste disponible. Provenance, crédits/licence et IDs externes sont conservés. Index/candidat limités à la session ; vider l’index ne supprime aucun fichier.",
-                "BIBLIOTECA MULTIPROYECTO — Al final del banco, Indexar proyectos externos selecciona explícitamente hasta 8 archivos .risco de 4 MiB cada uno. Lectura secuencial, sin recorrer carpetas. Busque nombre, proyecto, fórmula, autor, origen o ID, hasta 128 resultados. Elija candidato: escuchar antes de importar usa BPM/compás actuales sin cambiar banco/cuadrícula; importar confirma solo esa célula. El candidato sigue disponible. Procedencia, créditos/licencia e IDs externos se conservan. Índice/candidato duran solo la sesión; limpiar no borra archivos."
+                "REPERTÓRIO DE PROJETOS — Abra Projetos ao lado do repositório de funções. Em Fontes você pode adicionar até oito arquivos .risco de 4 MiB cada. Busque por célula, projeto, fórmula, autor, origem ou ID. Use o filtro para ver um projeto ou agrupamento. Ouvir usa o BPM e o compasso atuais. Importar para o banco guarda a célula e sua procedência. Use Inserir célula para colocá-la na grade.",
+                "PROJECT LIBRARY — Open Projects next to the formula library. Use Sources to add up to eight .risco files of 4 MiB each. Search by cell, project, formula, author, source or ID. Filter by project or group. Listen uses the current tempo and meter. Import to bank keeps the cell and its provenance. Use Place cell when you want it on the grid.",
+                "RÉPERTOIRE DE PROJETS — Ouvrez Projets près de la bibliothèque de formules. Sources permet d’ajouter jusqu’à huit fichiers .risco de 4 Mio chacun. Cherchez une cellule, un projet, une formule, un auteur, une source ou un identifiant. Filtrez par projet ou groupe. Écouter utilise le tempo et la mesure actuels. Importer en banque conserve la cellule et sa provenance. Utilisez Placer cellule pour la mettre dans la grille.",
+                "REPERTORIO DE PROYECTOS — Abra Proyectos junto a la biblioteca de fórmulas. Fuentes permite añadir hasta ocho archivos .risco de 4 MiB cada uno. Busque por célula, proyecto, fórmula, autor, origen o ID. Filtre por proyecto o grupo. Oír usa el tempo y compás actuales. Importar al banco conserva la célula y su procedencia. Use Insertar célula para ponerla en la cuadrícula."
             };
             text += "\n\n" + utf8(libraryTips[language]);
             const char* libraryPersistenceTips[] = {
-                "CATÁLOGO PERSISTENTE — Risco/project-library.json guarda hasta 8 caminos e 16 agrupamentos nomeados, sem copiar conteúdo. Um agrupamento reúne até 8 fontes do catálogo; agrupamentos podem compartilhar fontes. Crie pelo menu do banco e busque dentro dele; os resultados vêm somente de fontes já indexadas. Nada é lido ao abrir o app: use Reindexar catálogo salvo. Limpar catálogo remove as referências locais, não os arquivos-fonte.",
-                "PERSISTENT CATALOG — Risco/project-library.json stores up to 8 paths and 16 named groups, without copying project contents. A group contains up to 8 catalog sources; groups may share sources. Create one from the bank menu and search within it; results come only from indexed sources. Nothing is read at launch: use Reindexar catálogo salvo. Clearing the catalog removes local references, never source files.",
-                "CATALOGUE PERSISTANT — Risco/project-library.json conserve jusqu’à 8 chemins et 16 groupes nommés, sans copier le contenu. Un groupe réunit jusqu’à 8 sources du catalogue ; les sources peuvent être partagées. Créez-le dans le menu de la banque et recherchez en son sein ; seuls les fichiers déjà indexés donnent des résultats. Aucune lecture au lancement : utilisez Reindexar catálogo salvo. Effacer le catalogue retire les références locales, jamais les sources.",
-                "CATÁLOGO PERSISTENTE — Risco/project-library.json guarda hasta 8 rutas y 16 grupos con nombre, sin copiar contenido. Cada grupo reúne hasta 8 fuentes del catálogo y pueden compartirlas. Créelo desde el menú del banco y busque en él; los resultados solo incluyen fuentes indexadas. No se lee nada al iniciar: use Reindexar catálogo salvo. Limpiar el catálogo elimina referencias locales, nunca los archivos fuente."
+                "CATÁLOGO PERSISTENTE — O catálogo guarda até oito caminhos e 16 agrupamentos. Em Fontes, Criar agrupamento reúne referências já salvas ou novos projetos. Use Reindexar catálogo para ler os arquivos e disponibilizar suas células nesta sessão.",
+                "PERSISTENT CATALOG — The catalog stores up to eight paths and 16 groups. In Sources, Create group gathers saved references or new projects. Use Reindex catalog to read the files and make their cells available in this session.",
+                "CATALOGUE PERSISTANT — Le catalogue conserve jusqu’à huit chemins et 16 groupes. Dans Sources, Créer un groupe rassemble des références enregistrées ou de nouveaux projets. Utilisez Réindexer le catalogue pour lire les fichiers et afficher leurs cellules dans cette session.",
+                "CATÁLOGO PERSISTENTE — El catálogo guarda hasta ocho rutas y 16 grupos. En Fuentes, Crear grupo reúne referencias guardadas o proyectos nuevos. Use Reindexar catálogo para leer los archivos y mostrar sus células en esta sesión."
             };
             text += "\n\n" + utf8(libraryPersistenceTips[language]);
             const char* ayNoiseTips[] = {
@@ -938,11 +992,7 @@ public:
     };
 
     MainComponent() {
-        auto& launchRandom = juce::Random::getSystemRandom();
-        const auto launchHigh = static_cast<std::uint32_t>(launchRandom.nextInt());
-        const auto launchLow = static_cast<std::uint32_t>(launchRandom.nextInt());
-        startupSeed = (static_cast<std::uint64_t>(launchHigh) << 32u) | launchLow;
-        if (startupSeed == 0) startupSeed = 1;
+        startupSeed = randomSeed();
         marqueeScrollStartMillis = juce::Time::getMillisecondCounter();
         const auto savedLibraryCatalog = readProjectLibraryCatalog(libraryCatalogFile());
         librarySourcePaths = savedLibraryCatalog.sources;
@@ -975,11 +1025,10 @@ public:
         formulaGridStatus.setColour(juce::Label::backgroundColourId, juce::Colour(0xff14283a));
         formulaGridStatus.setColour(juce::Label::textColourId, juce::Colour(0xffdce9f1));
         formulaGridStatus.setColour(juce::Label::outlineColourId, juce::Colour(0xff315671));
-        formulaGridStatus.setFont(juce::Font(juce::FontOptions("DejaVu Sans Mono", 12.0f, juce::Font::bold)));
+        formulaGridStatus.setFont(juce::Font(juce::FontOptions("DejaVu Sans Mono", 11.5f, juce::Font::bold)));
         formulaGridStatus.setJustificationType(juce::Justification::centredLeft);
-        formulaGridStatus.setBorderSize({1, 8, 1, 8});
+        formulaGridStatus.setBorderSize({1, 5, 1, 5});
         formulaGridStatus.setTooltip(utf8("Mostra se a fórmula escrita está só no editor, compilada, guardada no banco ou inserida na grade."));
-        formulaGridStatus.setInterceptsMouseClicks(false, false);
         addAndMakeVisible(applyFormula);
         addAndMakeVisible(formulaToNotesButton);
         addAndMakeVisible(saveFormulaNotesButton);
@@ -989,7 +1038,8 @@ public:
         addAndMakeVisible(seedSource);
         addAndMakeVisible(seedInput);
         addAndMakeVisible(generateFormulaButton);
-        addAndMakeVisible(repositorySelect);
+        addAndMakeVisible(repositoryButton);
+        addAndMakeVisible(projectBrowserButton);
         addAndMakeVisible(reuseFormulaButton);
         addAndMakeVisible(importCatalogButton);
         addAndMakeVisible(automationEditorButton);
@@ -1643,10 +1693,10 @@ public:
                             utf8(" atualizado · transição suave; salvo no projeto e no WAV."), juce::dontSendNotification);
                     });
             };
-            slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            slider.setComponentID("stem-pan");
+            slider.setSliderStyle(juce::Slider::LinearHorizontal);
             slider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-            slider.setColour(juce::Slider::rotarySliderFillColourId, juce::Colour(0xff56d6ad));
-            slider.setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xff101b2d));
+            slider.setColour(juce::Slider::trackColourId, juce::Colour(0xff3b5966));
             slider.setColour(juce::Slider::thumbColourId, juce::Colour(0xffffc65c));
             slider.setRange(-1.0, 1.0, 0.01);
             slider.setValue(song.stemPan[static_cast<size_t>(stem)], juce::dontSendNotification);
@@ -1669,7 +1719,8 @@ public:
             slider.setDoubleClickReturnValue(true, 0.0);
             stemPanValue[static_cast<size_t>(stem)].store(
                 song.stemPan[static_cast<size_t>(stem)], std::memory_order_relaxed);
-            slider.setTooltip(utf8("Pan do stem ") + juce::String(stem + 1) + utf8(": esquerda, centro, direita."));
+            slider.setTooltip(utf8("Pan do stem ") + juce::String(stem + 1) +
+                utf8(": arraste a barra entre L (esquerda), C (centro) e R (direita); duplo clique centraliza."));
             slider.onValueChange = [this, stem] {
                 const float value = float(stemPan[static_cast<size_t>(stem)].getValue());
                 song.stemPan[static_cast<size_t>(stem)] = value;
@@ -1682,6 +1733,7 @@ public:
             label.setText("C", juce::dontSendNotification);
             label.setColour(juce::Label::textColourId, juce::Colour(0xffd4e5ee));
             label.setJustificationType(juce::Justification::centredLeft);
+            label.setBorderSize(juce::BorderSize<int>(0, 1, 0, 0));
             label.setFont(juce::Font(juce::FontOptions("DejaVu Sans Mono", 10.0f, juce::Font::bold)));
         }
         seedSource.addItem(utf8("Número"), 1);
@@ -1709,6 +1761,20 @@ public:
                 seedInput.setText(juce::String(bounded), juce::dontSendNotification);
         };
         seedSource.onChange = [this] { updateGlitchControls(); };
+        addAndMakeVisible(newSeedButton);
+        newSeedButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff65529a));
+        newSeedButton.onClick = [this] {
+            juce::String next;
+            do { next = juce::String(randomSeed()); }
+            while (next == seedInput.getText() || (hasLastSeed && next == juce::String(lastSeed)));
+            autoMode.setToggleState(false, juce::dontSendNotification);
+            seedSource.setSelectedId(1, juce::dontSendNotification);
+            updateGlitchControls();
+            seedInput.setText(next, juce::dontSendNotification);
+            status.setText(uiText("Nova seed pronta. Use Gerar + tocar.", "New seed ready. Use Make + play.",
+                                  "Nouvelle seed prête. Choisissez Créer + jouer.", "Nueva seed lista. Use Crear + tocar."),
+                           juce::dontSendNotification);
+        };
         updateGlitchControls();
         addAndMakeVisible(directMode);
         addAndMakeVisible(resetDirectButton);
@@ -1912,14 +1978,30 @@ public:
             label->setBorderSize({0, 6, 0, 6});
         }
         addAndMakeVisible(albumMenuButton);
+        addAndMakeVisible(tasksButton);
+        addAndMakeVisible(taskStatus);
+        taskStatus.setColour(juce::Label::textColourId, juce::Colour(0xffd4e5ee));
+        taskStatus.setColour(juce::Label::backgroundColourId, juce::Colour(0xff17283a));
+        taskStatus.setBorderSize({0, 6, 0, 6});
+        addChildComponent(taskPanel);
+        tasksButton.onClick = [this] { setTaskPanelVisible(!taskPanel.isVisible()); };
+        for (int i = 0; i < BackgroundTaskPanel::rowCount; ++i)
+            taskPanel.setAction(i, [this, i] { actOnBackgroundTask(i); });
+        taskPanel.setPlaybackAction(0, [this] { togglePendingTrackPlayback(); });
+        taskPanel.setPlaybackAction(1, [this] { showAlbumPlaybackMenu(false); });
+        taskPanel.setPlaybackAction(2, [this] { showAlbumPlaybackMenu(true); });
         albumMenuButton.setTooltip(utf8("Planeja as faixas ou renderiza os WAVs de um álbum já criado."));
         albumMenuButton.onClick = [this] {
             const bool busy = (albumJob && albumJob->isThreadRunning()) ||
                               (albumRenderJob && albumRenderJob->isThreadRunning());
+            if (busy) {
+                setTaskPanelVisible(true);
+                return;
+            }
             juce::PopupMenu menu;
-            menu.addItem(1, uiText("Planejar e gerar projetos…", "Plan and generate projects…", "Planifier et générer les projets…", "Planificar y generar proyectos…"), !busy);
-            menu.addItem(3, uiText("Retomar projetos…", "Resume projects…", "Reprendre les projets…", "Reanudar proyectos…"), !busy);
-            menu.addItem(2, uiText("Renderizar WAVs…", "Render WAVs…", "Rendre les WAV…", "Renderizar WAV…"), !busy);
+            menu.addItem(1, uiText("Planejar e gerar projetos…", "Plan and generate projects…", "Planifier et générer les projets…", "Planificar y generar proyectos…"));
+            menu.addItem(3, uiText("Retomar projetos…", "Resume projects…", "Reprendre les projets…", "Reanudar proyectos…"));
+            menu.addItem(2, uiText("Renderizar WAVs…", "Render WAVs…", "Rendre les WAV…", "Renderizar WAV…"));
             juce::Component::SafePointer<MainComponent> safeThis(this);
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&albumMenuButton),
                 [safeThis](int choice) {
@@ -2078,36 +2160,12 @@ public:
         saveFormulaNotesButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xffa87526));
         saveFormulaNotesButton.setTooltip(utf8("Guarda fórmula, escala, tônica e movimento como célula e acrescenta a frase ao fim da grade."));
         saveFormulaNotesButton.onClick = [this] { saveFormulaEventsToArrangement(); };
-        formulaScaleSelect.addItem(utf8("Escala: maior"), 1);
-        formulaScaleSelect.addItem(utf8("Escala: menor natural"), 2);
-        formulaScaleSelect.addItem(utf8("Escala: dórico"), 3);
-        formulaScaleSelect.addItem(utf8("Escala: pentatônica"), 4);
-        formulaScaleSelect.addItem(utf8("Escala: menor harmônica"), 5);
-        formulaScaleSelect.addItem(utf8("Escala: menor melódica"), 6);
-        formulaScaleSelect.addItem(utf8("Escala: frígio"), 7);
-        formulaScaleSelect.addItem(utf8("Escala: mixolídio"), 8);
-        formulaScaleSelect.addItem(utf8("Escala: lídio"), 9);
-        formulaScaleSelect.addItem(utf8("Escala: blues menor"), 10);
-        formulaScaleSelect.addItem(utf8("Escala: tons inteiros"), 11);
-        formulaScaleSelect.addItem(utf8("Escala: cromática"), 12);
-        formulaScaleSelect.addSeparator();
-        formulaScaleSelect.addItem(utf8("Jazz: bebop dom."), 13);
-        formulaScaleSelect.addItem(utf8("Jazz: bebop maior"), 14);
-        formulaScaleSelect.addItem(utf8("Jazz: alterada"), 15);
-        formulaScaleSelect.addItem(utf8("Jazz: diminuta S–T"), 16);
-        formulaScaleSelect.addItem(utf8("Jazz: diminuta T–S"), 17);
-        formulaScaleSelect.addItem(utf8("Jazz: lídio dom."), 18);
-        formulaScaleSelect.addSeparator();
-        formulaScaleSelect.addItem(utf8("Klezmer: Freygish"), 19);
-        formulaScaleSelect.addItem(utf8("Klezmer: Misheberakh"), 20);
-        formulaScaleSelect.addSeparator();
-        formulaScaleSelect.addItem(utf8("Cor: maior harm."), 21);
-        formulaScaleSelect.addItem(utf8("Cor: menor napol."), 22);
-        formulaScaleSelect.addItem(utf8("Cor: menor húng."), 23);
-        formulaScaleSelect.addItem(utf8("Cor: dupla harm."), 24);
-        formulaScaleSelect.addItem(utf8("Cor: aumentada"), 25);
-        formulaScaleSelect.addItem(utf8("Cor: persa"), 26);
-        formulaScaleSelect.addItem(utf8("Cor: Prometheus"), 27);
+        for (int i = 0; i < 27; ++i) {
+            if (i == 12) formulaScaleSelect.addSectionHeading("Jazz");
+            if (i == 18) formulaScaleSelect.addSectionHeading("Klezmer");
+            if (i == 20) formulaScaleSelect.addSeparator();
+            formulaScaleSelect.addItem(formulaScaleName(i), i + 1);
+        }
         formulaScaleSelect.setSelectedId(1, juce::dontSendNotification);
         formulaScaleSelect.setTooltip(utf8("Escolha entre 27 presets. O grupo Jazz reúne escalas usuais de improvisação; Klezmer oferece Freygish/Ahava Rabbah e Misheberakh. A máquina pode transformar o campo a cada compasso."));
         const char* tonicNames[] = {
@@ -2214,8 +2272,9 @@ public:
             autoMode.setToggleState(true, juce::dontSendNotification);
             startFormulaEvolution();
         };
-        repositorySelect.setTextWhenNothingSelected(utf8("Repositório de funções"));
-        repositorySelect.setTooltip(utf8("Biblioteca local persistente, independente do banco e do arquivo da música atual."));
+        repositoryButton.onClick = [this] { openFormulaBrowser(); };
+        repositoryButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff16384f));
+        projectBrowserButton.onClick = [this] { openLibrarySearch(); };
         reuseFormulaButton.onClick = [this] { reuseSelectedFormula(); };
         importCatalogButton.onClick = [this] { chooseFormulaCatalog(); };
         varyPhraseButton.setTooltip(utf8("Escolha formas V2–V9 e gere a pré-escuta. V7 usa estado matemático; V8 cria arco com ápice; V9 desenvolve e retorna. Marque/desmarque ou edite seções, guarde takes e mantenha ao menos uma ativa. A receita acompanha a célula salva."));
@@ -2690,7 +2749,15 @@ public:
         };
         placeCellButton.onClick = [this] { placeSelectedCell(); };
         previewCellButton.onClick = [this] { previewSelectedCell(); };
-        playSongButton.onClick = [this] { playArrangement(); };
+        playSongButton.onClick = [this] {
+            refreshBackgroundTasks();
+            if (song.placementCount == 0 && pendingTrack) {
+                togglePendingTrackPlayback();
+                return;
+            }
+            stopGeneratedPlayback();
+            playArrangement();
+        };
         restartSongButton.onClick = [this] {
             if (directEnabled.load(std::memory_order_acquire)) {
                 resetDirect.store(true, std::memory_order_release);
@@ -2711,6 +2778,8 @@ public:
             repaint();
         };
         stopButton.onClick = [this] {
+            stopGeneratedPlayback();
+            stopFormulaAudition();
             playing.store(false, std::memory_order_release);
             previewingCell = false;
             directEnabled.store(false, std::memory_order_release);
@@ -2892,6 +2961,16 @@ public:
         updateInterfaceLanguage();
         refreshFormulaGridStatus();
         applyStartupSeedPreset();
+        const auto controlLabelFont = juce::Font(juce::FontOptions("DejaVu Sans Mono", 13.0f, juce::Font::plain));
+        for (auto* label : {&masterLabel, &bpmLabel, &shapeDriveLabel, &status})
+            label->setFont(controlLabelFont);
+        const auto statusFont = controlLabelFont.withHeight(12.0f);
+        for (auto* label : {&activityStatus, &generationStatus, &taskStatus})
+            label->setFont(statusFont);
+        for (auto* editor : {&seedInput, &cellName, &startBeat})
+            editor->applyFontToAllText(controlLabelFont.withHeight(14.0f));
+        ascii.applyFontToAllText(controlLabelFont.withHeight(20.0f));
+        formulaInput.applyFontToAllText(controlLabelFont.withHeight(16.0f));
         setSize(1280, 900);
         // The packaged GUI can also be inspected in a container with no
         // audio device; CI uses this to validate window startup independently
@@ -2902,6 +2981,13 @@ public:
             status.setText(utf8("Há uma cópia automática anterior. Abra Abrir para recuperar ou descartar; ela será preservada até sua escolha."),
                            juce::dontSendNotification);
         startTimerHz(30);
+    }
+
+    static std::uint64_t randomSeed() {
+        auto& random = juce::Random::getSystemRandom();
+        const auto high = static_cast<std::uint32_t>(random.nextInt());
+        const auto low = static_cast<std::uint32_t>(random.nextInt());
+        return std::max(std::uint64_t{1}, (std::uint64_t(high) << 32u) | low);
     }
 
     static std::uint64_t seedField(std::uint64_t seed, std::uint64_t field) noexcept {
@@ -2940,12 +3026,18 @@ public:
     }
 
     ~MainComponent() override {
+        stopTimer();
+        for (BackgroundJob* job : {static_cast<BackgroundJob*>(trackJob.get()),
+                                  static_cast<BackgroundJob*>(albumJob.get()),
+                                  static_cast<BackgroundJob*>(albumRenderJob.get())})
+            if (job) job->signalThreadShouldExit();
+        trackJob.reset();
+        albumJob.reset();
+        albumRenderJob.reset();
         libraryPool.removeAllJobs(true, 10000);
         recoveryPool.removeAllJobs(true, 10000);
         if (exportJob) { exportJob->completed = {}; exportJob.reset(); }
-        if (albumJob) { albumJob->completed = {}; albumJob.reset(); }
-        if (albumRenderJob) { albumRenderJob->completed = {}; albumRenderJob.reset(); }
-        stopTimer(); shutdownAudio(); setLookAndFeel(nullptr);
+        shutdownAudio(); setLookAndFeel(nullptr);
     }
 
     void prepareToPlay(int, double rate) override {
@@ -2996,8 +3088,31 @@ public:
             outputLufsSReady.store(meter.loudness.shortTermReady, std::memory_order_release);
             outputLufsIReady.store(meter.loudness.integratedBlocks > 0, std::memory_order_release);
         };
+        if (auto* audition = formulaAudition.get(); audition && audition->frame < audition->endFrame) {
+            const float master = masterGain.load(std::memory_order_relaxed);
+            const double fadeFrames = std::max(1.0, sampleRate * 0.012);
+            for (int i = 0; i < info.numSamples; ++i) {
+                float signal = 0.0f;
+                if (audition->frame < audition->endFrame) {
+                    const auto t = risco::directBytebeatTime(audition->frame, sampleRate);
+                    if (t != audition->lastTime) {
+                        audition->lastTime = t;
+                        audition->sample = risco::directBytebeatSample(&audition->program, t);
+                    }
+                    const double fade = std::min({1.0, double(audition->frame) / fadeFrames,
+                                                  double(audition->endFrame - audition->frame) / fadeFrames});
+                    signal = audition->sample * 0.20f * float(fade);
+                    ++audition->frame;
+                }
+                writeOutput(i, signal, signal, master);
+            }
+            formulaAuditionPlaying.store(audition->frame < audition->endFrame, std::memory_order_relaxed);
+            publishedScopeWriteIndex.store(scopeWriteIndex, std::memory_order_release);
+            publishOutputMeter(outputStage.takeMeterWindow());
+            return;
+        }
         if (auto* preview = seedTrackPreview.get()) {
-            if (preview->rateHz != sampleRate) preview->frame = preview->endFrame;
+            if (std::abs(preview->rateHz - sampleRate) > 0.5) preview->frame = preview->endFrame;
             const bool hadAudio = preview->frame < preview->endFrame;
             for (int i = 0; i < info.numSamples; ++i) {
                 const auto sample = preview->frame < preview->endFrame
@@ -3053,6 +3168,10 @@ public:
             for (auto& engine : historicalStemEngines) engine.reset();
             for (auto& engine : liveHistoricalStemEngines) engine.reset();
             historicalPreviewEngine.reset();
+        }
+        if (liveArrangement && restartLiveInput.exchange(false, std::memory_order_acq_rel)) {
+            livePlaybackPosition = 0.0;
+            for (auto& engine : liveHistoricalStemEngines) engine.reset();
         }
         double displayedTime = playheadSeconds.load(std::memory_order_relaxed);
         std::array<risco::GainAutomation, risco::Song::stemCount> autoCurves;
@@ -3128,6 +3247,15 @@ public:
                 renderingHistoricalAyEnvelopeRamp.load(std::memory_order_relaxed)};
             const auto mode = timbre > 0 ? risco::noteWaveMode(timbre) : useFormula ? risco::WaveMode::phaseFunction : risco::WaveMode::quantizedSine;
             if (arrangement != nullptr || liveArrangement != nullptr) {
+                double liveTime = 0.0;
+                if (liveArrangement != nullptr && liveArrangement->end > 0.0) {
+                    if (livePlaybackPosition >= liveArrangement->end) {
+                        livePlaybackPosition = std::fmod(livePlaybackPosition, liveArrangement->end);
+                        ++livePlaybackCycle;
+                    }
+                    liveTime = livePlaybackPosition;
+                    livePlaybackPosition += 1.0 / sampleRate;
+                }
                 float left = 0.0f;
                 float right = 0.0f;
                 for (int stem = 0; stem < risco::Song::stemCount; ++stem) {
@@ -3152,8 +3280,6 @@ public:
                         stemEffects[index].setBitcrushBits(risco::automationBitcrushBitsAt(bitcrushCurves[index], t, duration,
                             stemBitcrushBitsValue[index].load(std::memory_order_relaxed)));
                     float source = 0.0f;
-                    const double liveTime = liveArrangement != nullptr && liveArrangement->end > 0.0
-                        ? std::fmod(absoluteTime, liveArrangement->end) : t;
                     if (historical) {
                         if (arrangement != nullptr) {
                             const auto chip = historicalStemEngines[index].processStem(*arrangement, t, stem,
@@ -3227,6 +3353,7 @@ public:
                 writeOutput(i, shaped, shaped, masterGain.load(std::memory_order_relaxed));
             }
         }
+        publishedLiveCycle.store(livePlaybackCycle, std::memory_order_relaxed);
         playheadSeconds.store(displayedTime, std::memory_order_relaxed);
         publishedScopeWriteIndex.store(scopeWriteIndex, std::memory_order_release);
         publishOutputMeter(outputStage.takeMeterWindow());
@@ -3296,7 +3423,7 @@ public:
             "INSTRUMENT GÉNÉRATIF  ·  RASGO", "INSTRUMENTO GENERATIVO  ·  RASGO"),
                    juce::roundToInt(brandVisibleX), 31, 300, 13,
                    juce::Justification::left);
-        const auto marquee = juce::Rectangle<int>(80, 242, logicalWidth - 160, 68);
+        const auto marquee = juce::Rectangle<int>(20, 242, logicalWidth - 40, 68);
         g.setColour(juce::Colour(0xff071522));
         g.fillRoundedRectangle(marquee.toFloat(), 7.0f);
         g.setColour(juce::Colour(0xff65d9e8).withAlpha(0.48f));
@@ -3315,13 +3442,13 @@ public:
         g.setColour(juce::Colour(0xffe3edf2));
         g.setFont(canvasFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold))));
         drawCanvasText(g, audioIndicator.first,
-                   marquee.getX() + 28, marquee.getY() + 3, marquee.getWidth() - 170, 20,
+                   marquee.getX() + 28, marquee.getY() + 3, marquee.getWidth() - 210, 20,
                    juce::Justification::left, true);
         g.setColour(juce::Colour(0xff55d6e8));
         drawCanvasText(g, directReadout ? uiText("LEITOR · BYTEBEAT", "READER · BYTEBEAT", "LECTEUR · BYTEBEAT", "LECTOR · BYTEBEAT") :
                    drawOnLed ? uiText("LEITOR · DESENHO", "READER · DRAWING", "LECTEUR · DESSIN", "LECTOR · DIBUJO") :
                                uiText("LEITOR · TEXTO", "READER · TEXT", "LECTEUR · TEXTE", "LECTOR · TEXTO"),
-                   marquee.getRight() - 140, marquee.getY() + 3, 126, 20,
+                   marquee.getRight() - 180, marquee.getY() + 3, 166, 20,
                    juce::Justification::right, true);
         const float panelX = float(marquee.getX() + 16), panelW = float(marquee.getWidth() - 32);
         const float dialY = float(marquee.getY() + 18), dialHeight = 44.0f;
@@ -3331,8 +3458,7 @@ public:
         if (!directEnabled.load(std::memory_order_relaxed) && !drawOnLed && marqueeText.isNotEmpty()) {
             const auto marqueeFont = canvasFont(juce::Font(juce::FontOptions(28.0f, juce::Font::bold)));
             const float textWidth = std::max(1.0f,
-                juce::TextLayout::getStringWidth(
-                    marqueeFont.withHeight(marqueeFont.getHeight() * scaleY()), marqueeText) / scaleX());
+                juce::TextLayout::getStringWidth(marqueeFont, marqueeText) / scaleX());
             float textX = panelX + panelW * 0.5f;
             if (textWidth <= panelW - 48.0f) {
                 textX = panelX + (panelW - textWidth) * 0.5f;
@@ -3391,14 +3517,8 @@ public:
             }
             g.restoreState();
         }
-        if (!directReadout) {
-            g.setColour(juce::Colour(0xffffc65c).withAlpha(0.12f));
-            g.fillRect(dialX - 9.0f, dialY, 18.0f, dialHeight);
-            g.setColour(juce::Colour(0xffffc65c));
-            g.fillRect(dialX - 1.5f, dialY, 3.0f, dialHeight);
-            g.fillEllipse(dialX - 4.0f, dialY - 2.0f, 8.0f, 5.0f);
-            g.fillEllipse(dialX - 4.0f, dialY + dialHeight - 3.0f, 8.0f, 5.0f);
-        }
+        if (!directReadout)
+            drawReadCursor(g, dialX, dialY, dialHeight);
         paintDrawing(g);
         paintGrid(g);
         paintScope(g);
@@ -3416,45 +3536,38 @@ public:
         const bool compact = getWidth() < 1200;
         place(ascii, drawingArea().getX(), drawingArea().getY(),
               drawingArea().getWidth(), drawingArea().getHeight());
+        place(seedSource, 20, seedY, 122, controlHeight);
+        place(seedInput, 146, seedY, 196, controlHeight);
+        place(newSeedButton, 346, seedY, 101, controlHeight);
+        place(generateFormulaButton, 451, seedY, 118, controlHeight);
+        place(functionMode, 573, seedY, 123, controlHeight);
+        place(loopMode, 700, seedY, 85, controlHeight);
+        place(autoMode, 789, seedY, 111, controlHeight);
+        place(formulaTonicSelect, 904, seedY, 143, controlHeight);
+        place(responseModeSelect, 1051, seedY, 205, controlHeight);
         if (compact) {
-            place(seedSource, 20, seedY, 140, controlHeight);
-            place(seedInput, 164, seedY, 92, controlHeight);
-            place(generateFormulaButton, 260, seedY, 120, controlHeight);
-            place(functionMode, 384, seedY, 150, controlHeight);
-            place(loopMode, 538, seedY, 140, controlHeight);
-            place(autoMode, 682, seedY, 150, controlHeight);
-            place(formulaTonicSelect, 836, seedY, 180, controlHeight);
-            place(responseModeSelect, 1020, seedY, 236, controlHeight);
             place(masterLabel, 250, 5, 70, 24);
-            place(masterSlider, 324, 3, 188, 26);
+            place(masterSlider, 324, 3, 164, 26);
         } else {
-            place(seedSource, 20, seedY, 140, controlHeight);
-            place(seedInput, 168, seedY, 92, controlHeight);
-            place(generateFormulaButton, 268, seedY, 120, controlHeight);
-            place(functionMode, 396, seedY, 150, controlHeight);
-            place(loopMode, 554, seedY, 140, controlHeight);
-            place(autoMode, 702, seedY, 150, controlHeight);
-            place(formulaTonicSelect, 870, seedY, 170, controlHeight);
-            place(responseModeSelect, 1050, seedY, 205, controlHeight);
             place(masterLabel, 250, 5, 60, 24);
             place(masterSlider, 312, 3, 200, 26);
         }
-        place(ledSourceButton, 20, liveY, 145, controlHeight);
-        place(play, 175, liveY, 160, controlHeight);
-        place(cross, 345, liveY, 98, controlHeight);
-        place(clear, 450, liveY, 65, controlHeight);
-        place(undoDrawingButton, 520, liveY, 60, controlHeight);
-        place(redoDrawingButton, 585, liveY, 60, controlHeight);
-        place(glyph, 650, liveY, 135, controlHeight);
+        place(ledSourceButton, 20, liveY, 142, controlHeight);
+        place(play, 168, liveY, 168, controlHeight);
+        place(cross, 342, liveY, 112, controlHeight);
+        place(clear, 460, liveY, 64, controlHeight);
+        place(undoDrawingButton, 530, liveY, 85, controlHeight);
+        place(redoDrawingButton, 620, liveY, 69, controlHeight);
+        place(glyph, 695, liveY, 124, controlHeight);
         if (compact) {
             place(cellSpan, 20, bankY, 140, controlHeight);
             place(repetitions, 164, bankY, 120, controlHeight);
             place(cellName, 288, bankY, 150, controlHeight);
             place(storeCellButton, 442, bankY, 125, controlHeight);
-            place(bankSelect, 571, bankY, 150, controlHeight);
-            place(stemSelect, 725, bankY, 106, controlHeight);
-            place(autoRouteButton, 835, bankY, 58, controlHeight);
-            place(updateCellButton, 897, bankY, 78, controlHeight);
+            place(bankSelect, 571, bankY, 142, controlHeight);
+            place(stemSelect, 717, bankY, 106, controlHeight);
+            place(autoRouteButton, 827, bankY, 48, controlHeight);
+            place(updateCellButton, 879, bankY, 96, controlHeight);
             place(roleSelect, 979, bankY, 112, controlHeight);
             place(timbreSelect, 1095, bankY, 165, controlHeight);
         } else {
@@ -3470,19 +3583,19 @@ public:
             place(timbreSelect, 1143, bankY, 117, controlHeight);
         }
         place(formulaInput, formulaEditorX, formulaFirstRowY, formulaEditorWidth, controlHeight);
-        place(applyFormula, 690, formulaFirstRowY, 140, controlHeight);
+        place(applyFormula, 675, formulaFirstRowY, 155, controlHeight);
         place(directMode, 840, formulaFirstRowY, 160, controlHeight);
         place(resetDirectButton, 1010, formulaFirstRowY, 110, controlHeight);
         place(bitDepthSelect, 1130, formulaFirstRowY, 130, controlHeight);
-        place(shapeSelect, 805, liveY, 190, controlHeight);
-        place(shapeDriveLabel, 1005, centredControlY(liveBand, 24), 48, 24);
-        place(shapeDriveSlider, 1055, liveY, 205, controlHeight);
+        place(shapeSelect, 825, liveY, 170, controlHeight);
+        place(shapeDriveLabel, 1000, centredControlY(liveBand, 24), 58, 24);
+        place(shapeDriveSlider, 1060, liveY, 200, controlHeight);
         if (compact) {
-            place(fontSelect, 20, formulaSecondRowY, 170, controlHeight);
-            place(previewCellButton, 193, formulaSecondRowY, 145, controlHeight);
-            place(formulaToNotesButton, 341, formulaSecondRowY, 125, controlHeight);
-            place(formulaScaleSelect, 469, formulaSecondRowY, 160, controlHeight);
-            place(formulaMotionSelect, 632, formulaSecondRowY, 180, controlHeight);
+            place(fontSelect, 20, formulaSecondRowY, 155, controlHeight);
+            place(previewCellButton, 178, formulaSecondRowY, 145, controlHeight);
+            place(formulaToNotesButton, 326, formulaSecondRowY, 140, controlHeight);
+            place(formulaScaleSelect, 469, formulaSecondRowY, 190, controlHeight);
+            place(formulaMotionSelect, 662, formulaSecondRowY, 150, controlHeight);
             place(formulaGroupingSelect, 815, formulaSecondRowY, 135, controlHeight);
             place(saveFormulaNotesButton, 953, formulaSecondRowY, 150, controlHeight);
             place(formulaGridStatus, 1106, formulaSecondRowY, 154, controlHeight);
@@ -3496,69 +3609,60 @@ public:
             place(saveFormulaNotesButton, 975, formulaSecondRowY, 135, controlHeight);
             place(formulaGridStatus, 1120, formulaSecondRowY, 140, controlHeight);
         }
-        place(startBeat, 20, gridY, 100, controlHeight);
-        place(placeCellButton, 130, gridY, 145, controlHeight);
-        place(saveButton, 285, gridY, 105, controlHeight);
-        place(openButton, 400, gridY, 105, controlHeight);
-        place(removeLastButton, 515, gridY, 105, controlHeight);
-        place(varyPhraseButton, 630, gridY, 94, controlHeight);
-        place(autoPhraseButton, 730, gridY, 90, controlHeight);
-        place(bpmLabel, 835, centredControlY(gridControlsBand, 24), 45, 24);
-        place(bpmSlider, 880, gridY, 184, controlHeight);
-        place(meterSelect, 1072, gridY, 88, controlHeight);
-        place(loopRangeButton, 1168, gridY, 92, controlHeight);
-        place(repositorySelect, 395, 707, 450, 26);
-        place(reuseFormulaButton, 855, 707, 105, 26);
-        place(importCatalogButton, 970, 707, 140, 26);
-        place(automationEditorButton, 1120, 707, 140, 26);
-        place(status, 20, 845, 1144, 17);
+        place(startBeat, 20, gridY, 90, controlHeight);
+        place(placeCellButton, 116, gridY, 145, controlHeight);
+        place(saveButton, 267, gridY, 115, controlHeight);
+        place(openButton, 388, gridY, 80, controlHeight);
+        place(removeLastButton, 474, gridY, 125, controlHeight);
+        place(varyPhraseButton, 605, gridY, 108, controlHeight);
+        place(autoPhraseButton, 719, gridY, 112, controlHeight);
+        place(bpmLabel, 835, centredControlY(gridControlsBand, 24), 37, 24);
+        place(bpmSlider, 873, gridY, 185, controlHeight);
+        place(meterSelect, 1064, gridY, 80, controlHeight);
+        place(loopRangeButton, 1150, gridY, 110, controlHeight);
+        place(repositoryButton, 395, 717, 332, 26);
+        place(projectBrowserButton, 735, 717, 110, 26);
+        place(reuseFormulaButton, 855, 717, 102, 26);
+        place(importCatalogButton, 963, 717, 159, 26);
+        place(automationEditorButton, 1128, 717, 132, 26);
+        place(status, 20, 845, 669, 17);
+        place(taskStatus, 697, 845, 365, 17);
         place(activityStatus, 20, 862, 684, 16);
-        place(generationStatus, 704, 862, 460, 16);
+        place(generationStatus, 704, 862, 358, 16);
+        place(tasksButton, 1070, 846, 94, 31);
         place(albumMenuButton, 1174, 846, 86, 31);
-        place(seedTrackButton, 522, 9, 127, 30);
+        const int taskPanelWidth = std::min(560, getWidth() - 24);
+        taskPanel.setBounds(tasksButton.getRight() - taskPanelWidth,
+                            tasksButton.getY() - BackgroundTaskPanel::height - 6,
+                            taskPanelWidth, BackgroundTaskPanel::height);
+        place(seedTrackButton, compact ? 494 : 522, 9, compact ? 155 : 127, 30);
         place(playSongButton, 655, 11, 108, 26);
-        place(stopButton, 769, 11, 62, 26);
-        place(restartSongButton, 837, 11, 57, 26);
-        place(recButton, 900, 11, 58, 26);
+        place(stopButton, 767, 11, 59, 26);
+        place(restartSongButton, 830, 11, 67, 26);
+        place(recButton, 901, 11, 60, 26);
         place(languageSelect, 964, 11, 54, 26);
-        place(tutorialButton, 1024, 11, 80, 26);
-        place(learnButton, 1110, 11, 64, 26);
-        place(aboutButton, 1186, 11, 74, 26);
+        place(tutorialButton, 1024, 11, 72, 26);
+        place(learnButton, 1102, 11, 82, 26);
+        place(aboutButton, 1190, 11, 70, 26);
         place(zoomOutButton, 750, 554, 32, 26);
         place(zoomInButton, 786, 554, 32, 26);
         place(zoomFitButton, 822, 554, 44, 26);
-        place(undoGridButton, 620, 554, 100, 26);
+        place(undoGridButton, 614, 554, 112, 26);
+        const int fxWidth = 28;
+        const int fxX = gridArea().getRight() - fxWidth - 6;
         for (int stem = 0; stem < risco::Song::stemCount; ++stem) {
-            const int y = 586 + stem * 22;
-            place(stemRoleSelect[static_cast<size_t>(stem)], 47, y + 1, 64, 19);
-            place(stemGain[static_cast<size_t>(stem)], 1040, y + 3, 74, 16);
-            place(stemMute[static_cast<size_t>(stem)], 1118, y + 1, 26, 19);
-            place(stemSolo[static_cast<size_t>(stem)], 1148, y + 1, 26, 19);
-            place(stemPan[static_cast<size_t>(stem)], 1180, y - 1, 26, 21);
-            place(stemPanLabel[static_cast<size_t>(stem)], 1208, y + 1, 24, 18);
-            place(stemFx[static_cast<size_t>(stem)], 1234, y + 1, 28, 19);
+            const int y = 586 + stem * 24;
+            place(stemRoleSelect[static_cast<size_t>(stem)], 47, y, 124, 20);
+            place(stemGain[static_cast<size_t>(stem)], 1008, y + 3, 54, 16);
+            place(stemMute[static_cast<size_t>(stem)], 1065, y, 22, 20);
+            place(stemSolo[static_cast<size_t>(stem)], 1090, y, 22, 20);
+            place(stemPan[static_cast<size_t>(stem)], 1114, y - 1, 84, 22);
+            place(stemPanLabel[static_cast<size_t>(stem)], 1198, y + 1, 27, 18);
+            place(stemFx[static_cast<size_t>(stem)], fxX, y, fxWidth, 20);
         }
-        retroLookAndFeel.setUiScale(std::min(scaleX(), scaleY()));
-        const auto uiScale = std::min(scaleX(), scaleY());
-        status.setFont(juce::Font(juce::FontOptions(13.0f * uiScale)));
-        for (auto* label : {&activityStatus, &generationStatus})
-            label->setFont(juce::Font(juce::FontOptions("DejaVu Sans Mono", 12.0f * uiScale,
-                                                       juce::Font::plain)));
-        const auto textFont = juce::Font(juce::FontOptions("DejaVu Sans Mono",
-            15.0f * uiScale, juce::Font::plain));
-        ascii.applyFontToAllText(juce::Font(juce::FontOptions("DejaVu Sans Mono",
-            20.0f * uiScale, juce::Font::plain)));
-        formulaInput.applyFontToAllText(juce::Font(juce::FontOptions("DejaVu Sans Mono",
-            19.0f * uiScale, juce::Font::plain)));
-        seedInput.applyFontToAllText(textFont);
-        cellName.applyFontToAllText(textFont);
-        startBeat.applyFontToAllText(textFont);
-        formulaGridStatus.setFont(juce::Font(juce::FontOptions("DejaVu Sans Mono",
-            13.0f * uiScale, juce::Font::bold)));
-        for (auto& label : stemPanLabel)
-            label.setFont(juce::Font(juce::FontOptions("DejaVu Sans Mono",
-                std::max(10.0f,10.0f * uiScale), juce::Font::bold)));
         helpOverlay.setBounds(getLocalBounds());
+        if (formulaBrowser) formulaBrowser->setBounds(getLocalBounds());
+        if (projectBrowser) projectBrowser->setBounds(getLocalBounds());
         automationEditor.setBounds(juce::roundToInt(20.0f * scaleX()),
                                   juce::roundToInt(72.0f * scaleY()),
                                   juce::roundToInt(1240.0f * scaleX()),
@@ -3794,11 +3898,12 @@ private:
         const float sx = scaleX(), sy = scaleY();
         g.saveState();
         g.addTransform(juce::AffineTransform::scale(1.0f / sx, 1.0f / sy));
+        const int textHeight = std::max(1, juce::roundToInt(float(height) * sy));
         auto font = g.getCurrentFont();
-        font.setHeight(font.getHeight() * sy);
+        font.setHeight(std::min(font.getHeight(), float(textHeight)));
         g.setFont(font);
         g.drawText(text, juce::roundToInt(float(x) * sx), juce::roundToInt(float(y) * sy),
-                   juce::roundToInt(float(width) * sx), juce::roundToInt(float(height) * sy),
+                   juce::roundToInt(float(width) * sx), textHeight,
                    justification, useEllipses);
         g.restoreState();
     }
@@ -3833,13 +3938,21 @@ private:
 
     void updateInterfaceLanguage() {
         updateHelpLabels();
+        projectBrowserButton.setButtonText(uiText("Projetos…", "Projects…", "Projets…", "Proyectos…"));
+        projectBrowserButton.setTooltip(uiText("Repertório de células de outros projetos.", "Library of cells from other projects.",
+                                               "Répertoire des cellules d’autres projets.", "Repertorio de células de otros proyectos."));
         automationEditorButton.setButtonText(uiText("CURVAS", "CURVES", "COURBES", "CURVAS"));
         albumMenuButton.setButtonText(uiText("Álbum…", "Album…", "Album…", "Álbum…"));
-        cross.setButtonText(uiText("Riscar último", "Cross last", "Barrer dernier", "Tachar último"));
+        tasksButton.setButtonText(uiText("Tarefas", "Tasks", "Tâches", "Tareas"));
+        tasksButton.setTooltip(uiText("Andamento da faixa e do álbum", "Track and album progress",
+                                      "Progression du morceau et de l’album", "Progreso de la pieza y del álbum"));
+        cross.setButtonText(uiText("Riscar último", "Cross last", "Barrer trait", "Tachar último"));
+        cross.setTooltip(uiText("Silencia ou reativa o último traço.", "Silence or restore the last stroke.",
+                                "Coupe ou réactive le dernier trait.", "Silencia o reactiva el último trazo."));
         undoDrawingButton.setButtonText(uiText("Desfazer", "Undo", "Annuler", "Deshacer"));
         redoDrawingButton.setButtonText(uiText("Refazer", "Redo", "Rétablir", "Rehacer"));
         clear.setButtonText(uiText("Limpar", "Clear", "Effacer", "Limpiar"));
-        glyph.setButtonText(uiText("Leitura / glifo", "Reading / glyph", "Lecture / glyphe", "Lectura / glifo"));
+        glyph.setButtonText(uiText("Leitura / glifo", "Read / glyph", "Lire le glyphe", "Lectura / glifo"));
         storeCellButton.setButtonText(uiText("Guardar célula", "Store cell", "Garder cellule", "Guardar célula"));
         updateCellButton.setButtonText(uiText("Atualizar", "Update", "Actualiser", "Actualizar"));
         placeCellButton.setButtonText(uiText("Inserir célula", "Place cell", "Placer cellule", "Insertar célula"));
@@ -3856,7 +3969,8 @@ private:
         importCatalogButton.setButtonText(uiText("Importar catálogo", "Import catalog", "Importer catalogue", "Importar catálogo"));
         varyPhraseButton.setButtonText(uiText("Variar frase", "Vary phrase", "Varier phrase", "Variar frase"));
         resetDirectButton.setButtonText(uiText("Reiniciar t", "Reset t", "Relancer t", "Reiniciar t"));
-        stopButton.setButtonText(uiText("Parar", "Stop", "Arrêter", "Detener"));
+        stopButton.setButtonText(uiText("Parar", "Stop", "Arrêt", "Parar"));
+        autoMode.setButtonText(uiText("Fórmula auto", "Auto formula", "Formule auto", "Fórmula auto"));
         updateControlChoices();
         refreshInputButtonLabel();
         refreshGenerateButtonLabel();
@@ -3872,10 +3986,45 @@ private:
         if (selected) box.setSelectedId(id, juce::dontSendNotification);
     }
 
+    juce::String formulaScaleName(int index) const {
+        static constexpr const char* names[][4] = {
+            {"Maior", "Major", "Majeure", "Mayor"},
+            {"Menor natural", "Natural minor", "Mineure naturelle", "Menor natural"},
+            {"Dórico", "Dorian", "Dorien", "Dórico"},
+            {"Pentatônica", "Pentatonic", "Pentatonique", "Pentatónica"},
+            {"Menor harmônica", "Harmonic minor", "Mineure harmonique", "Menor armónica"},
+            {"Menor melódica", "Melodic minor", "Mineure mélodique", "Menor melódica"},
+            {"Frígio", "Phrygian", "Phrygien", "Frigio"},
+            {"Mixolídio", "Mixolydian", "Mixolydien", "Mixolidio"},
+            {"Lídio", "Lydian", "Lydien", "Lidio"},
+            {"Blues menor", "Minor blues", "Blues mineur", "Blues menor"},
+            {"Tons inteiros", "Whole tone", "Par tons", "Tonos enteros"},
+            {"Cromática", "Chromatic", "Chromatique", "Cromática"},
+            {"Bebop dominante", "Dominant bebop", "Bebop dominante", "Bebop dominante"},
+            {"Bebop maior", "Major bebop", "Bebop majeure", "Bebop mayor"},
+            {"Alterada", "Altered", "Altérée", "Alterada"},
+            {"Diminuta S–T", "H–W diminished", "Diminuée D–T", "Disminuida S–T"},
+            {"Diminuta T–S", "W–H diminished", "Diminuée T–D", "Disminuida T–S"},
+            {"Lídio dominante", "Lydian dominant", "Lydien dominant", "Lidio dominante"},
+            {"Freygish", "Freygish", "Freygish", "Freygish"},
+            {"Misheberakh", "Misheberakh", "Misheberakh", "Misheberakh"},
+            {"Maior harmônica", "Harmonic major", "Majeure harmonique", "Mayor armónica"},
+            {"Menor napolitana", "Neapolitan minor", "Mineure napolitaine", "Menor napolitana"},
+            {"Menor húngara", "Hungarian minor", "Mineure hongroise", "Menor húngara"},
+            {"Dupla harmônica", "Double harmonic", "Double harmonique", "Doble armónica"},
+            {"Aumentada", "Augmented", "Augmentée", "Aumentada"},
+            {"Persa", "Persian", "Persane", "Persa"},
+            {"Prometheus", "Prometheus", "Prométhée", "Prometeo"},
+        };
+        const auto& name = names[static_cast<size_t>(index)];
+        return uiText(name[0], name[1], name[2], name[3]);
+    }
+
     void updateControlChoices() {
-        setChoiceText(fontSelect, 1, uiText("Fonte: padrão", "Font: default", "Police : défaut", "Fuente: predet."));
-        setChoiceText(fontSelect, 2, uiText("Fonte: terminal", "Font: terminal", "Police : terminal", "Fuente: terminal"));
-        setChoiceText(fontSelect, 3, uiText("Fonte: geométrica", "Font: geometric", "Police : géométrique", "Fuente: geométrica"));
+        setChoiceText(fontSelect, 1, uiText("Padrão", "Default", "Par défaut", "Normal"));
+        setChoiceText(fontSelect, 2, "Terminal");
+        setChoiceText(fontSelect, 3, uiText("Geométrica", "Geometric", "Géométrique", "Geométrica"));
+        fontSelect.setTooltip(uiText("Fonte da interface", "Interface font", "Police de l’interface", "Fuente de la interfaz"));
         setChoiceText(shapeSelect, 1, uiText("Shape: desligado", "Shape: off", "Shape : désactivé", "Shape: apagado"));
         setChoiceText(shapeSelect, 3, uiText("Shape: cúbica", "Shape: cubic", "Shape : cubique", "Shape: cúbica"));
         setChoiceText(shapeSelect, 4, uiText("Shape: dobra", "Shape: fold", "Shape : pliage", "Shape: pliegue"));
@@ -3900,14 +4049,13 @@ private:
         setChoiceText(formulaMotionSelect, 6, uiText("Acompanhar", "Accompany", "Accompagner", "Acompañar"));
         setChoiceText(formulaMotionSelect, 7, uiText("Guiar acorde", "Guide chords", "Guider accords", "Guiar acordes"));
         setChoiceText(responseModeSelect, 1, uiText("Resposta: desligada", "Response: off", "Réponse : désactivée", "Respuesta: apagada"));
-        setChoiceText(formulaGroupingSelect, 1, uiText("Grupo: automático", "Group: automatic",
-                                                       "Groupe : automatique", "Grupo: automático"));
+        setChoiceText(formulaGroupingSelect, 1, uiText("Grupo auto", "Auto group", "Groupe auto", "Grupo auto"));
         updateTimbreLabels();
-        setChoiceText(formulaScaleSelect, 1, uiText("Escala: maior", "Scale: major", "Gamme : majeure", "Escala: mayor"));
+        for (int i = 0; i < 27; ++i) setChoiceText(formulaScaleSelect, i + 1, formulaScaleName(i));
         for (int count = 1; count <= repetitions.getNumItems(); ++count)
             setChoiceText(repetitions, count, juce::String(count) + (count == 1
-                ? uiText(" vez", " repeat", " répétition", " vez")
-                : uiText(" vezes", " repeats", " répétitions", " veces")));
+                ? uiText(" vez", " repeat", " fois", " vez")
+                : uiText(" vezes", " repeats", " fois", " veces")));
         const char* englishNotes[] = {"C", "C♯/D♭", "D", "D♯/E♭", "E", "F", "F♯/G♭",
                                      "G", "G♯/A♭", "A", "A♯/B♭", "B"};
         const char* solfegeNotes[] = {"Do", "Do♯/Ré♭", "Ré", "Ré♯/Mi♭", "Mi", "Fa",
@@ -3915,33 +4063,26 @@ private:
         const char* portugueseNotes[] = {"Dó", "Dó♯/Ré♭", "Ré", "Ré♯/Mi♭", "Mi", "Fá",
                                         "Fá♯/Sol♭", "Sol", "Sol♯/Lá♭", "Lá", "Lá♯/Si♭", "Si"};
         for (int i = 0; i < 12; ++i)
-            setChoiceText(formulaTonicSelect, i + 1, uiText("Tom: ", "Key: ", "Ton : ", "Tono: ")
+            setChoiceText(formulaTonicSelect, i + 1, uiText("Tom ", "Key ", "Ton ", "Tono ")
                 + uiText(portugueseNotes[i], englishNotes[i], solfegeNotes[i], solfegeNotes[i]));
-        cellName.setTextToShowWhenEmpty(uiText("Nome da célula", "Cell name", "Nom de cellule", "Nombre de célula"),
+        cellName.setTextToShowWhenEmpty(uiText("Nome da célula", "Cell name", "Nom de cellule", "Nombre"),
                                         juce::Colours::grey);
-        repositorySelect.setTextWhenNothingSelected(uiText("Repositório de funções", "Formula library",
-                                                            "Bibliothèque de formules", "Biblioteca de fórmulas"));
+        refreshRepository();
     }
 
     void updateHelpLabels() {
         const int language = std::clamp(languageSelect.getSelectedId() - 1, 0, 3);
-        const juce::String about[] = {utf8("Sobre"), "About", utf8("À propos"), utf8("Acerca de")};
+        const juce::String about[] = {"Sobre", "About", "Infos", "Sobre"};
         const juce::String tutorial[] = {"Tutorial", "Tutorial", utf8("Tutoriel"), "Tutorial"};
-        const juce::String learn[] = {utf8("Aprender"), "Learn", utf8("Apprendre"), "Aprender"};
+        const juce::String learn[] = {"Aprender", "Learn", "Guide", "Aprender"};
         aboutButton.setButtonText(about[language]);
         tutorialButton.setButtonText(tutorial[language]);
         learnButton.setButtonText(learn[language]);
         const char* stemRoles[4][6] = {
-            {"Livre", "Pulso", "Baixo", "Harm.", "Melod.", "Text."},
-            {"Free", "Pulse", "Bass", "Harm.", "Lead", "Text."},
-            {"Libre", "Puls.", "Basse", "Harm.", "Mél.", "Text."},
-            {"Libre", "Pulso", "Bajo", "Armon.", "Melod.", "Text."}
-        };
-        const char* cellRoles[4][6] = {
-            {"livre", "pulso", "baixo", "harmonia", "melodia", "textura"},
-            {"free", "pulse", "bass", "harmony", "melody", "texture"},
-            {"libre", "pulsation", "basse", "harmonie", "mélodie", "texture"},
-            {"libre", "pulso", "bajo", "armonía", "melodía", "textura"}
+            {"Livre", "Pulso", "Baixo", "Harmonia", "Melodia", "Textura"},
+            {"Free", "Pulse", "Bass", "Harmony", "Melody", "Texture"},
+            {"Libre", "Pulsation", "Basse", "Harmonie", "Mélodie", "Texture"},
+            {"Libre", "Pulso", "Bajo", "Armonía", "Melodía", "Textura"}
         };
         const juce::String stemRoleTips[4] = {
             utf8("Papel pretendido desta pista. A sugestão de posição favorece células com papel correspondente."),
@@ -3959,7 +4100,7 @@ private:
             selector.setTooltip(stemRoleTips[language]);
         }
         for (int role = 0; role < 6; ++role)
-            setChoiceText(roleSelect, role + 1, "P: " + utf8(cellRoles[language][role]));
+            setChoiceText(roleSelect, role + 1, utf8(stemRoles[language][role]));
         helpOverlay.setLanguage(languageSelect.getSelectedId());
     }
 
@@ -4138,22 +4279,112 @@ private:
         }
     }
 
+    static bool sameFormula(const risco::FormulaRecord& a, const risco::FormulaRecord& b) {
+        return a.expression == b.expression && a.sourceId == b.sourceId;
+    }
+
     void refreshRepository() {
-        const int previous = repositorySelect.getSelectedId();
-        repositorySelect.clear(juce::dontSendNotification);
-        for (int i = 0; i < formulaLibrary.count; ++i) {
-            const auto& item = formulaLibrary.records[static_cast<size_t>(i)];
-            repositorySelect.addItem(juce::String::fromUTF8(item.name.c_str()) + utf8(" · ") +
-                                     juce::String::fromUTF8(item.author.c_str()), i + 1);
+        const auto title = uiText("Repositório de funções…", "Formula library…",
+                                  "Bibliothèque de formules…", "Biblioteca de fórmulas…");
+        const auto hint = uiText("Buscar, ouvir e selecionar fórmulas para reuso.",
+                                 "Search, listen and select formulas for reuse.",
+                                 "Chercher, écouter et choisir des formules à réutiliser.",
+                                 "Buscar, oír y seleccionar fórmulas para reusar.");
+        reuseFormulaButton.setEnabled(selectedRepositoryFormula.has_value());
+        if (selectedRepositoryFormula) {
+            const auto& item = selectedRepositoryFormula->formula;
+            auto name = juce::String::fromUTF8(item.name.c_str());
+            if (name.length() > 35) name = name.substring(0, 34) + utf8("…");
+            repositoryButton.setButtonText(name + utf8("  ▾"));
+            repositoryButton.setTooltip(hint + "\n" + juce::String::fromUTF8(item.name.c_str()) + utf8(" · ") +
+                                        juce::String::fromUTF8(item.author.c_str()));
+        } else {
+            repositoryButton.setButtonText(title);
+            repositoryButton.setTooltip(hint);
         }
-        for (size_t i = 0; i < catalogCandidates.size(); ++i) {
-            const auto& item = catalogCandidates[i];
-            repositorySelect.addItem(utf8("Dollchan · ") + juce::String::fromUTF8(item.name.c_str()) +
-                                     utf8(" · ") + juce::String::fromUTF8(item.author.c_str()),
-                                     formulaLibrary.count + int(i) + 1);
+        reuseFormulaButton.setTooltip(uiText("Insere na grade a fórmula selecionada no repositório.",
+            "Place the selected library formula on the grid.",
+            "Place la formule choisie dans la grille.", "Inserta en la cuadrícula la fórmula seleccionada."));
+    }
+
+    void openFormulaBrowser() {
+        std::vector<FormulaBrowser::Entry> entries;
+        entries.reserve(static_cast<size_t>(formulaLibrary.count) + catalogCandidates.size());
+        for (int i = 0; i < formulaLibrary.count; ++i)
+            entries.push_back({formulaLibrary.records[static_cast<size_t>(i)], false});
+        for (const auto& item : catalogCandidates) entries.push_back({item, true});
+        int selection = -1;
+        if (selectedRepositoryFormula) {
+            const auto preferred = std::find_if(entries.begin(), entries.end(), [this](const auto& entry) {
+                return entry.fromCatalog == selectedRepositoryFormula->fromCatalog &&
+                       sameFormula(entry.formula, selectedRepositoryFormula->formula);
+            });
+            if (preferred != entries.end()) selection = int(preferred - entries.begin());
         }
-        if (previous > 0 && previous <= repositorySelect.getNumItems())
-            repositorySelect.setSelectedId(previous, juce::dontSendNotification);
+        formulaBrowser = std::make_unique<FormulaBrowser>(std::move(entries), selection, languageSelect.getSelectedId());
+        formulaBrowser->onListen = [this](const auto& entry) {
+            if (startFormulaAudition(entry.formula))
+                formulaBrowser->setFeedback(uiText("Pré-escuta de 4 s", "4-second preview", "Aperçu de 4 s", "Vista previa de 4 s"));
+            else formulaBrowser->setFeedback(status.getText());
+        };
+        formulaBrowser->onStop = [this] {
+            stopFormulaAudition();
+            formulaBrowser->setFeedback(uiText("Pré-escuta parada", "Preview stopped", "Aperçu arrêté", "Vista previa detenida"));
+        };
+        formulaBrowser->onSelect = [this](const auto& entry) {
+            selectedRepositoryFormula = entry;
+            refreshRepository();
+        };
+        formulaBrowser->onReuse = [this](const auto& entry) {
+            stopFormulaAudition();
+            if (!reuseFormulaRecord(entry.formula)) {
+                formulaBrowser->setFeedback(status.getText());
+                return false;
+            }
+            selectedRepositoryFormula = entry;
+            refreshRepository();
+            return true;
+        };
+        formulaBrowser->onClose = [this] {
+            stopFormulaAudition();
+            formulaBrowser->setVisible(false);
+            grabKeyboardFocus();
+        };
+        formulaBrowser->setBounds(getLocalBounds());
+        addAndMakeVisible(*formulaBrowser);
+        formulaBrowser->toFront(true);
+        formulaBrowser->focusSearch();
+    }
+
+    bool startFormulaAudition(const risco::FormulaRecord& item) {
+        if (deviceManager.getCurrentAudioDevice() == nullptr) {
+            status.setText(uiText("Sem dispositivo de áudio.", "No audio device.",
+                                  "Aucun périphérique audio.", "No hay dispositivo de audio."),
+                           juce::dontSendNotification);
+            return false;
+        }
+        auto next = std::make_unique<FormulaAudition>();
+        std::string error;
+        if (!risco::compileBytebeat(item.expression, next->program, error)) {
+            status.setText(juce::String::fromUTF8(error.c_str()), juce::dontSendNotification);
+            return false;
+        }
+        {
+            const juce::ScopedLock lock(deviceManager.getAudioCallbackLock());
+            next->endFrame = std::uint64_t(sampleRate * 4.0);
+            formulaAudition.swap(next);
+            formulaAuditionPlaying.store(true, std::memory_order_relaxed);
+        }
+        return true;
+    }
+
+    void stopFormulaAudition() {
+        std::unique_ptr<FormulaAudition> finished;
+        {
+            const juce::ScopedLock lock(deviceManager.getAudioCallbackLock());
+            finished.swap(formulaAudition);
+            formulaAuditionPlaying.store(false, std::memory_order_relaxed);
+        }
     }
 
     bool archiveFormula(const risco::Cell& cell) {
@@ -4171,36 +4402,24 @@ private:
         if (!risco::addFormula(next, std::move(record)) || !writeLocalFormulaLibrary(next))
             return false;
         formulaLibrary = std::move(next);
+        selectedRepositoryFormula = FormulaBrowser::Entry{
+            formulaLibrary.records[static_cast<size_t>(formulaLibrary.count - 1)], false};
         refreshRepository();
-        repositorySelect.setSelectedId(formulaLibrary.count, juce::dontSendNotification);
         return true;
     }
 
     void reuseSelectedFormula() {
-        const int selected = repositorySelect.getSelectedId() - 1;
-        if (selected < 0) return;
-        risco::FormulaRecord item;
-        if (selected < formulaLibrary.count)
-            item = formulaLibrary.records[static_cast<size_t>(selected)];
-        else {
-            const int external = selected - formulaLibrary.count;
-            if (external >= int(catalogCandidates.size())) return;
-            item = catalogCandidates[static_cast<size_t>(external)];
-        }
+        if (!selectedRepositoryFormula) return;
+        const auto item = selectedRepositoryFormula->formula;
+        reuseFormulaRecord(item);
+    }
+
+    bool reuseFormulaRecord(const risco::FormulaRecord& item) {
         if (song.placementCount >= int(song.grid.size())) {
             status.setText(utf8("Grade cheia; não há espaço para reusar a fórmula."),
                            juce::dontSendNotification);
-            return;
+            return false;
         }
-        formulaInput.setText(juce::String::fromUTF8(item.expression.c_str()),
-                             juce::dontSendNotification);
-        cellName.setText(juce::String::fromUTF8(item.name.c_str()), juce::dontSendNotification);
-        if (!compileAndApplyFormula()) return;
-        timbreSelect.setSelectedId(1);
-        directEnabled.store(true, std::memory_order_release);
-        directMode.setToggleState(true, juce::dontSendNotification);
-        resetDirect.store(true, std::memory_order_release);
-        playing.store(true, std::memory_order_release);
         int start = 0;
         for (int i = 0; i < song.placementCount; ++i) {
             const auto& p = song.grid[static_cast<size_t>(i)];
@@ -4208,7 +4427,7 @@ private:
         }
         if (start > 4096) {
             status.setText(utf8("A grade chegou ao limite de posição."), juce::dontSendNotification);
-            return;
+            return false;
         }
         std::uint32_t id = 0;
         for (int i = 0; i < song.cellCount; ++i) {
@@ -4216,29 +4435,49 @@ private:
             if (cell.bytebeatFormula && cell.formulaExpression == item.expression &&
                 cell.formulaOrigin.sourceId == item.sourceId) { id = cell.id; break; }
         }
-        if (id == 0) {
-            if (song.cellCount >= int(song.bank.size())) {
-                status.setText(utf8("Banco cheio: reutilize uma fórmula já presente na música."),
-                               juce::dontSendNotification);
-                return;
-            }
+        const bool newCell = id == 0;
+        if (newCell && song.cellCount >= int(song.bank.size())) {
+            status.setText(utf8("Banco cheio: reutilize uma fórmula já presente na música."),
+                           juce::dontSendNotification);
+            return false;
+        }
+        formulaInput.setText(juce::String::fromUTF8(item.expression.c_str()), juce::dontSendNotification);
+        if (!compileAndApplyFormula()) return false;
+        if (newCell) {
             const auto* program = activeFormula.load(std::memory_order_acquire);
             risco::FormulaOrigin origin{item.author, item.source, item.sourceId,
                                         0, 0, item.license};
             id = risco::storeFormulaCell(song, item.expression, item.name,
                 captureFormulaWaveform(*program, 0), std::move(origin));
-            if (id == 0) return;
-            archiveFormula(song.bank[static_cast<size_t>(song.cellCount - 1)]);
-            refreshBank(song.cellCount - 1, false);
+            if (id == 0) {
+                status.setText(utf8("Não foi possível guardar a fórmula selecionada."), juce::dontSendNotification);
+                return false;
+            }
         }
         risco::Placement reused{id, start, risco::CellSpan::fourBars, 1};
         reused.stem = pendingStem;
         const auto before = captureGridState();
-        if (!risco::placeCell(song, reused)) return;
+        if (!risco::placeCell(song, reused)) {
+            if (newCell) { --song.cellCount; --song.nextCellId; }
+            status.setText(utf8("Não foi possível inserir a fórmula na grade."), juce::dontSendNotification);
+            return false;
+        }
         pushGridUndo(before);
+        if (newCell) {
+            archiveFormula(song.bank[static_cast<size_t>(song.cellCount - 1)]);
+            refreshBank(song.cellCount - 1, false);
+        }
+        cellName.setText(juce::String::fromUTF8(item.name.c_str()), juce::dontSendNotification);
+        timbreSelect.setSelectedId(1);
+        directEnabled.store(true, std::memory_order_release);
+        directMode.setToggleState(true, juce::dontSendNotification);
+        autoMode.setToggleState(false, juce::dontSendNotification);
+        resetDirect.store(true, std::memory_order_release);
+        playing.store(true, std::memory_order_release);
         status.setText(utf8("Fórmula reutilizada: ") + juce::String::fromUTF8(item.author.c_str()) +
                            utf8("; origem e onda preservadas."), juce::dontSendNotification);
         repaint();
+        return true;
     }
 
     void chooseFormulaCatalog() {
@@ -4262,9 +4501,16 @@ private:
             return;
         }
         catalogCandidates = std::move(next);
+        if (selectedRepositoryFormula && selectedRepositoryFormula->fromCatalog &&
+            std::none_of(catalogCandidates.begin(), catalogCandidates.end(), [this](const auto& item) {
+                return sameFormula(item, selectedRepositoryFormula->formula);
+            })) selectedRepositoryFormula.reset();
         refreshRepository();
         status.setText(juce::String(catalogCandidates.size()) +
-                           utf8(" fórmulas compatíveis listadas; escolha uma para reusar."),
+                           uiText(" fórmulas compatíveis. Consulte o repositório para ouvir e reusar.",
+                                  " compatible formulas. Open the library to listen and reuse.",
+                                  " formules compatibles. Ouvrez la bibliothèque pour écouter et réutiliser.",
+                                  " fórmulas compatibles. Abra la biblioteca para oír y reusar."),
                        juce::dontSendNotification);
     }
 
@@ -4489,7 +4735,7 @@ private:
         const int count = risco::formulaMetricGroupingCount(beats);
         if (song.formulaMetricGrouping >= count) song.formulaMetricGrouping = -1;
         formulaGroupingSelect.clear(juce::dontSendNotification);
-        formulaGroupingSelect.addItem(uiText("Grupo: automático", "Group: automatic", "Groupe : automatique", "Grupo: automático"), 1);
+        formulaGroupingSelect.addItem(uiText("Grupo auto", "Auto group", "Groupe auto", "Grupo auto"), 1);
         if (beats >= 5) {
             for (int variant = 0; variant < count; ++variant) {
                 const auto label = juce::String(beats) + "/4 · " +
@@ -4866,9 +5112,14 @@ private:
     }
 
     void refreshGenerateButtonLabel() {
+        newSeedButton.setButtonText(uiText("Nova seed", "New seed", "Autre seed", "Nueva seed"));
+        newSeedButton.setTooltip(uiText("Sorteia outro número e seleciona a fonte Número. Use Gerar + tocar para aplicar.",
+            "Draws another number and selects Number. Use Make + play to apply it.",
+            "Tire un nouveau nombre et choisit la source Nombre. Utilisez Créer + jouer pour l’appliquer.",
+            "Sortea otro número y selecciona la fuente Número. Use Crear + tocar para aplicarlo."));
         generateFormulaButton.setButtonText(manualGlitchMode
             ? uiText("Aplicar glitch", "Apply glitch", "Appliquer glitch", "Aplicar glitch")
-            : uiText("Gerar + tocar", "Generate + play", "Générer + jouer", "Generar + tocar"));
+            : uiText("Gerar + tocar", "Make + play", "Créer + jouer", "Crear + tocar"));
     }
 
     void updateGlitchControls() {
@@ -4883,6 +5134,7 @@ private:
         }
         manualGlitchMode = glitchMode;
         autoMode.setEnabled(!glitchMode);
+        newSeedButton.setEnabled(!glitchMode);
         refreshGenerateButtonLabel();
         if (glitchMode) {
             generateFormulaButton.setTooltip(utf8("Aplica o tipo selecionado à fórmula Bytebeat da célula escolhida. Intensidade de 1 a 100; cria e insere uma nova célula sem alterar o pai."));
@@ -4976,10 +5228,14 @@ private:
         return placed;
     }
 
-    juce::Rectangle<int> drawingArea() const { return {96, 364, logicalWidth - 192, 116}; }
-    juce::Rectangle<int> gridArea() const { return {20, 550, logicalWidth - 40, 148}; }
+    juce::Rectangle<int> drawingArea() const { return {36, 364, logicalWidth - 72, 116}; }
+    juce::Rectangle<int> gridArea() const { return {20, 550, logicalWidth - 40, 158}; }
+    static void drawReadCursor(juce::Graphics& g, float x, float y, float height) {
+        g.setColour(juce::Colour(0xffffc65c));
+        g.fillRect(x - 1.5f, y, 3.0f, height);
+    }
     void paintDrawing(juce::Graphics& g) {
-        const auto panel = juce::Rectangle<float>(80.0f, 332.0f, float(logicalWidth - 160), 160.0f);
+        const auto panel = juce::Rectangle<float>(20.0f, 332.0f, float(logicalWidth - 40), 160.0f);
         const auto canvas = drawingArea().toFloat();
         g.setColour(juce::Colour(0xff102b38));
         g.fillRoundedRectangle(panel, 8.0f);
@@ -4989,14 +5245,14 @@ private:
         g.setFont(canvasFont(juce::Font(juce::FontOptions(15.0f))));
         drawCanvasText(g, textEntryMode ? uiText("ENTRADA ÚNICA · TEXTO", "INPUT · TEXT", "ENTRÉE · TEXTE", "ENTRADA · TEXTO")
                                  : uiText("ENTRADA ÚNICA · DESENHO", "INPUT · DRAWING", "ENTRÉE · DESSIN", "ENTRADA · DIBUJO"),
-                   96, 337, 420, 24, juce::Justification::left);
+                   36, 337, 420, 24, juce::Justification::left);
         g.setColour(juce::Colour(0xffa9b5c6));
         g.setFont(canvasFont(juce::Font(juce::FontOptions(12.0f))));
         const auto entryHint = textEntryMode
             ? uiText("UTF-8 · acentos e pontuação · clique em Desenhar para riscar", "UTF-8 · accents and punctuation · choose Draw to switch modes", "UTF-8 · accents et ponctuation · choisir Dessiner", "UTF-8 · acentos y puntuación · elija Dibujar")
             : juce::String(inscription.count) + uiText(" / 12 traços · arraste desenha · Alt+arraste desloca · X silencia", " / 12 strokes · drag draws · Alt+drag moves · X silences", " / 12 traits · glisser dessine · Alt+glisser déplace · X silence", " / 12 trazos · arrastrar dibuja · Alt+arrastrar mueve · X silencia");
         drawCanvasText(g, entryHint,
-                   600, 339, 568, 20, juce::Justification::right);
+                   600, 339, logicalWidth - 632, 20, juce::Justification::right);
         g.setColour(juce::Colour(0xff0c1728));
         g.fillRoundedRectangle(canvas, 5.0f);
         for (int row = 1; row < 4; ++row) {
@@ -5078,26 +5334,37 @@ private:
                 g.drawLine(x - 4.0f, y + 4.0f, x + 4.0f, y - 4.0f, 2.0f);
             }
         }
-        g.setColour(juce::Colour(0xffffc65c));
-        g.fillRect(canvas.getCentreX() - 1.5f, canvas.getY(), 3.0f, canvas.getHeight());
+        drawReadCursor(g, canvas.getCentreX(), canvas.getY(), canvas.getHeight());
         g.restoreState();
     }
     void paintScope(juce::Graphics& g) {
-        const auto panel = juce::Rectangle<float>(20.0f, 702.0f, float(logicalWidth - 40), 142.0f);
-        const auto chart = juce::Rectangle<float>(32.0f, 738.0f, float(logicalWidth - 64), 84.0f);
+        const auto panel = juce::Rectangle<float>(20.0f, 712.0f, float(logicalWidth - 40), 132.0f);
+        const auto chart = juce::Rectangle<float>(32.0f, 748.0f, float(logicalWidth - 64), 74.0f);
         g.setColour(juce::Colour(0xff252a35));
         g.fillRoundedRectangle(panel, 8.0f);
         g.setColour(juce::Colour(0xffcad2df));
         g.setFont(canvasFont(juce::Font(juce::FontOptions(15.0f))));
         const int selected = selectedCellIndex();
         const auto* archivedCell = selected >= 0 ? &song.bank[static_cast<size_t>(selected)] : nullptr;
-        const bool showArchived = archivedCell != nullptr && archivedCell->waveformCount > 0;
-        drawCanvasText(g, showArchived ? uiText("FORMA DA FUNÇÃO ARQUIVADA", "STORED FORMULA WAVEFORM", "ONDE DE LA FORMULE ENREGISTRÉE", "ONDA DE LA FÓRMULA GUARDADA") :
-                   (directEnabled.load(std::memory_order_relaxed) ?
-                        (compiledFormulaExpression.rfind("f:", 0) == 0 ? utf8("FLOATBEAT DIRETO / 8 kHz") : utf8("BYTEBEAT DIRETO / 8 BITS")) :
-                        (song.bitDepth == 16 ? uiText("ONDA DE ÁUDIO / 16 BITS", "WAVEFORM / 16 BIT", "ONDE AUDIO / 16 BITS", "ONDA DE AUDIO / 16 BITS") :
-                                               uiText("ONDA DE ÁUDIO / 8 BITS", "WAVEFORM / 8 BIT", "ONDE AUDIO / 8 BITS", "ONDA DE AUDIO / 8 BITS"))),
-                   32, 707, 360, 22, juce::Justification::left);
+        const bool auditioning = formulaAuditionPlaying.load(std::memory_order_relaxed);
+        const bool outputActive = auditioning || (seedTrackPreview ? seedTrackPreviewPlaying.load(std::memory_order_relaxed)
+                                                                   : playing.load(std::memory_order_relaxed));
+        const bool showArchived = !outputActive && archivedCell != nullptr && archivedCell->waveformCount > 0;
+        juce::String title;
+        if (showArchived) {
+            title = uiText("FORMA DA FUNÇÃO ARQUIVADA", "STORED FORMULA WAVEFORM",
+                           "ONDE DE LA FORMULE ENREGISTRÉE", "ONDA DE LA FÓRMULA GUARDADA");
+        } else if (outputActive && !auditioning && !seedTrackPreview && directEnabled.load(std::memory_order_relaxed)) {
+            title = compiledFormulaExpression.rfind("f:", 0) == 0 ? "FLOATBEAT / 8 kHz"
+                                                                  : "BYTEBEAT / 8 BITS";
+        } else {
+            title = outputActive ? uiText("SAÍDA AO VIVO", "LIVE OUTPUT", "SORTIE EN DIRECT", "SALIDA EN VIVO")
+                                 : uiText("ONDA DE ÁUDIO", "WAVEFORM", "ONDE AUDIO", "ONDA DE AUDIO");
+            const int bits = auditioning ? 8 : seedTrackPreview ? seedTrackPreview->song->bitDepth : song.bitDepth;
+            title += bits == 16 ? " / 16" : " / 8";
+            title += uiText(" BITS", " BIT", " BITS", " BITS");
+        }
+        drawCanvasText(g, title, 32, 717, 360, 22, juce::Justification::left);
         std::array<float, 256> samples{};
         const auto published = publishedScopeWriteIndex.load(std::memory_order_acquire);
         const auto valid = static_cast<size_t>(std::min<std::uint64_t>(published, scope.size()));
@@ -5118,13 +5385,6 @@ private:
             peak = std::max(peak, std::abs(sample));
         }
         const float zoom = peak > 0.001f ? std::clamp(0.88f / peak, 1.0f, 4.0f) : 1.0f;
-        g.setFont(canvasFont(juce::Font(juce::FontOptions(10.0f))));
-        drawCanvasText(g, uiText("ONDA ", "WAVE ", "ONDE ", "ONDA ") + juce::String(peak * 100.0f, 1)
-            + "%  ZOOM x" + juce::String(zoom, 1) + (showArchived
-                ? uiText("  ARQUIVO", "  STORED", "  ARCHIVE", "  ARCHIVO")
-                : uiText("  2048 AMOSTRAS", "  2048 SAMPLES", "  2048 ÉCHANTILLONS", "  2048 MUESTRAS")),
-            32, 826, logicalWidth - 64, 14,
-            juce::Justification::right);
         g.setColour(juce::Colour(0xff171d24));
         g.fillRoundedRectangle(chart, 5.0f);
         for (int i = 1; i < 8; ++i) {
@@ -5155,29 +5415,49 @@ private:
         g.strokePath(wave, juce::PathStrokeType(7.0f));
         g.setColour(waveColour);
         g.strokePath(wave, juce::PathStrokeType(2.2f));
-        g.setFont(canvasFont(juce::Font(juce::FontOptions(12.0f))));
+        g.setFont(canvasFont(juce::Font(juce::FontOptions("DejaVu Sans Mono", "Regular", 11.0f))));
         {
             g.setColour(juce::Colour(0xff171d24).withAlpha(0.92f));
-            g.fillRoundedRectangle(40.0f, 740.0f, 790.0f, 22.0f, 3.0f);
-            g.setColour(juce::Colour(reduction > 12.0f ? 0xffff786a :
-                                     reduction > 3.0f ? 0xffffc65c : 0xff61e2f0));
-            const auto lufs = [](float value, bool ready) { return !ready ? juce::String("--") : value <= -70 ? juce::String("<=-70") : juce::String(value,1); };
-            drawCanvasText(g, uiText("SAÍDA ", "OUTPUT ", "SORTIE ", "SALIDA ") + juce::String(20.0f * std::log10(std::max(outputPeak,1e-6f)), 1) +
-                " dBTP | RMS " + juce::String(20.0f * std::log10(std::max(1e-6f, outputRms.load(std::memory_order_acquire))), 1) +
-                " dBFS | LIMIT " + juce::String(reduction, 1) + " | LUFS M " + lufs(outputLufsM.load(),outputLufsMReady.load()) +
-                " S " + lufs(outputLufsS.load(),outputLufsSReady.load()) + " I " + lufs(outputLufsI.load(),outputLufsIReady.load()),
-                44, 742, 780, 18, juce::Justification::left);
+            g.fillRoundedRectangle(40.0f, 822.0f, 790.0f, 18.0f, 3.0f);
+            g.setColour(juce::Colour(0xff61e2f0));
+            const auto db = [](float value) {
+                return juce::String::formatted("%7.1f", 20.0f * std::log10(std::max(value, 1.0e-6f)));
+            };
+            const auto lufs = [](float value, bool ready) {
+                if (!ready) return juce::String("  --  ");
+                if (value <= -70.0f) return juce::String(" <=-70");
+                return juce::String::formatted("%6.1f", value);
+            };
+            drawCanvasText(g, uiText("SAÍDA ", "OUTPUT ", "SORTIE ", "SALIDA ") + db(outputPeak) +
+                " dBTP | RMS " + db(outputRms.load(std::memory_order_acquire)) +
+                " dBFS | LIMIT " + juce::String::formatted("%5.1f", reduction) +
+                " | LUFS M " + lufs(outputLufsM.load(), outputLufsMReady.load()) +
+                " S " + lufs(outputLufsS.load(), outputLufsSReady.load()) +
+                " I " + lufs(outputLufsI.load(), outputLufsIReady.load()),
+                44, 823, 780, 15, juce::Justification::left);
         }
         g.setColour(juce::Colour(0xff171d24).withAlpha(0.92f));
-        g.fillRoundedRectangle(836.0f, 740.0f, 412.0f, 22.0f, 3.0f);
+        g.fillRoundedRectangle(836.0f, 822.0f, 412.0f, 18.0f, 3.0f);
         const float heldPeak = outputTruePeakHold.load(std::memory_order_acquire);
         const bool clipped = outputClipLatched.load(std::memory_order_acquire);
         g.setColour(juce::Colour(clipped ? 0xffff786a : 0xffa9b5c6));
-        drawCanvasText(g, "HOLD " + juce::String(20.0f * std::log10(std::max(heldPeak, 1.0e-6f)), 1) +
-            " | CORR " + juce::String(outputCorrelation.load(std::memory_order_acquire), 2) +
-            " | MONO " + juce::String(20.0f * std::log10(std::max(outputMonoRms.load(std::memory_order_acquire), 1.0e-6f)), 1) +
-            (clipped ? " | CLIP" : " | OK"), logicalWidth - 440, 742, 408, 18,
+        const auto fixedDb = [](float value) {
+            return juce::String::formatted("%7.1f", 20.0f * std::log10(std::max(value, 1.0e-6f)));
+        };
+        drawCanvasText(g, "HOLD " + fixedDb(heldPeak) +
+            " | CORR " + juce::String::formatted("%5.2f", outputCorrelation.load(std::memory_order_acquire)) +
+            " | MONO " + fixedDb(outputMonoRms.load(std::memory_order_acquire)) +
+            (clipped ? " | CLIP" : " | OK"), logicalWidth - 440, 823, 408, 15,
             juce::Justification::right);
+        g.setColour(juce::Colour(0xff171d24).withAlpha(0.84f));
+        g.fillRoundedRectangle(40.0f, 750.0f, 360.0f, 18.0f, 3.0f);
+        g.setColour(juce::Colour(0xffa9b5c6));
+        g.setFont(canvasFont(juce::Font(juce::FontOptions("DejaVu Sans Mono", "Regular", 10.0f))));
+        drawCanvasText(g, uiText("ONDA ", "WAVE ", "ONDE ", "ONDA ") + juce::String(peak * 100.0f, 1)
+            + "%  ZOOM x" + juce::String(zoom, 1) + (showArchived
+                ? uiText("  ARQUIVO", "  STORED", "  ARCHIVE", "  ARCHIVO")
+                : uiText("  2048 AMOSTRAS", "  2048 SAMPLES", "  2048 ÉCHANTILLONS", "  2048 MUESTRAS")),
+            46, 752, 348, 14, juce::Justification::left);
     }
     void paintGrid(juce::Graphics& g) {
         const auto area = gridArea().toFloat();
@@ -5191,7 +5471,7 @@ private:
             ? uiText("GRADE · mova, recorte ou toque as células", "GRID · move, trim or play cells", "GRILLE · déplacer, couper ou jouer les cellules", "CUADRÍCULA · mueva, recorte o toque las células")
             : song.cellCount > 0
                 ? uiText("BANCO · selecione uma célula e insira na grade", "BANK · choose a cell and place it on the grid", "BANQUE · choisir une cellule et la placer dans la grille", "BANCO · elija una célula y colóquela en la cuadrícula")
-                : uiText("GRADE VAZIA · use Faixa completa ou insira uma célula", "EMPTY GRID · use Full track or place a cell", "GRILLE VIDE · choisir Morceau complet ou placer une cellule", "CUADRÍCULA VACÍA · use Pieza completa o inserte una célula");
+                : uiText("GRADE VAZIA · use Faixa completa ou insira uma célula", "EMPTY GRID · use Full track or place a cell", "GRILLE VIDE · Morceau complet ou placer une cellule", "CUADRÍCULA VACÍA · use Pieza completa o inserte una célula");
         if (!playing.load(std::memory_order_acquire) && selectedPlacement >= 0 &&
             selectedPlacement < song.placementCount) {
             const auto* selected = risco::findCell(song, song.grid[static_cast<size_t>(selectedPlacement)].cellId);
@@ -5241,7 +5521,9 @@ private:
                 else activity = utf8("TOCANDO · ") + activeNames +
                     (activeCount > 2 ? utf8(" + ") + juce::String(activeCount - 2) + utf8(" outras") : juce::String());
             } else {
+                const bool liveInput = liveInputPlayback.load(std::memory_order_acquire) != nullptr;
                 const auto source = previewingCell ? utf8("CÉLULA") :
+                    liveInput ? (textEntryMode ? utf8("TEXTO") : utf8("DESENHO")) :
                     directEnabled.load(std::memory_order_relaxed) ||
                     formulaEnabled.load(std::memory_order_relaxed) ? utf8("FÓRMULA") :
                     !inscription.ascii.empty() ? utf8("TEXTO") : utf8("DESENHO");
@@ -5261,8 +5543,8 @@ private:
             const int beat = int(std::fmod(beatPosition, song.beatsPerBar)) + 1;
             const int minutes = int(seconds / 60.0);
             const int remainder = int(seconds) % 60;
-            const auto clock = utf8("COMPASSO ") + juce::String(bar) +
-                utf8(" · TEMPO ") + juce::String(beat) + " · " +
+            const auto clock = uiText("COMP. ", "BAR ", "MES. ", "COMP. ") + juce::String(bar) +
+                ":" + juce::String(beat) + utf8(" · ") +
                 juce::String::formatted("%02d:%02d", minutes, remainder);
             g.setColour(juce::Colour(0xffffd078));
             g.setFont(canvasFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold))));
@@ -5273,11 +5555,12 @@ private:
         g.setFont(canvasFont(juce::Font(juce::FontOptions(10.0f))));
         g.setColour(juce::Colour(0xff9fb2c2));
         g.setFont(canvasFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold))));
-        drawCanvasText(g, utf8("CANAIS 1–5"), 25, 572, 84, 12, juce::Justification::centredLeft);
-        drawCanvasText(g, "VOL", 1040, 572, 74, 12, juce::Justification::centredLeft);
-        drawCanvasText(g, "M", 1118, 572, 26, 12, juce::Justification::centred);
-        drawCanvasText(g, "S", 1148, 572, 26, 12, juce::Justification::centred);
-        drawCanvasText(g, "PAN", 1180, 572, 76, 12, juce::Justification::centredLeft);
+        drawCanvasText(g, uiText("CANAIS 1–5", "CHANNELS 1–5", "PISTES 1–5", "CANALES 1–5"),
+                       25, 572, 120, 12, juce::Justification::centredLeft);
+        drawCanvasText(g, "VOL", 1008, 572, 54, 12, juce::Justification::centredLeft);
+        drawCanvasText(g, "M", 1065, 572, 22, 12, juce::Justification::centred);
+        drawCanvasText(g, "S", 1090, 572, 22, 12, juce::Justification::centred);
+        drawCanvasText(g, "PAN", 1114, 572, 84, 12, juce::Justification::centredLeft);
         const int totalBeats = gridTotalBeats();
         const double viewStart = gridViewStart();
         const int viewBeats = gridViewSpan();
@@ -5289,7 +5572,7 @@ private:
         g.saveState();
         g.reduceClipRegion(area.toNearestInt());
         for (int stem = 0; stem < risco::Song::stemCount; ++stem) {
-            const float rowY = 586.0f + float(stem) * 22.0f;
+            const float rowY = 586.0f + float(stem) * 24.0f;
             g.setColour(juce::Colour(stem == 1 ? 0xff243444 : 0xff1e2d3b).withAlpha(0.72f));
             g.fillRoundedRectangle(24.0f, rowY, float(logicalWidth - 48), 20.0f, 3.0f);
             if (draggedPlacement >= 0 && placementDragMoved && placementDragStem == stem) {
@@ -5302,18 +5585,18 @@ private:
                        juce::Justification::centredLeft, false);
         }
         g.setColour(juce::Colour(0xff637384));
-        g.drawVerticalLine(1032, 576.0f, 697.0f);
+        g.drawVerticalLine(1000, 576.0f, 707.0f);
         g.reduceClipRegion(juce::Rectangle<int>(juce::roundToInt(left), 584,
-                                                juce::roundToInt(width), 113));
+                                                juce::roundToInt(width), 123));
         if (loopRangeEndBeat > loopRangeStartBeat) {
             const float rangeX = left + (float(loopRangeStartBeat) - float(viewStart)) * scale;
             const float rangeW = (float(loopRangeEndBeat) - float(loopRangeStartBeat)) * scale;
             g.setColour(juce::Colour(0xff56d6ad).withAlpha(
                 loopRangeEnabled.load(std::memory_order_acquire) ? 0.18f : 0.08f));
-            g.fillRect(rangeX, 584.0f, rangeW, 112.0f);
+            g.fillRect(rangeX, 584.0f, rangeW, 120.0f);
             g.setColour(juce::Colour(0xff56d6ad).withAlpha(0.88f));
-            g.drawVerticalLine(juce::roundToInt(rangeX), 584.0f, 696.0f);
-            g.drawVerticalLine(juce::roundToInt(rangeX + rangeW), 584.0f, 696.0f);
+            g.drawVerticalLine(juce::roundToInt(rangeX), 584.0f, 704.0f);
+            g.drawVerticalLine(juce::roundToInt(rangeX + rangeW), 584.0f, 704.0f);
         }
         g.setColour(juce::Colour(0xff465063));
         const int lineWidth = song.beatsPerBar * barStride;
@@ -5322,7 +5605,7 @@ private:
         for (int beat = firstLine; beat <= lastLine;
              beat += song.beatsPerBar * barStride) {
             const float x = left + (float(beat) - float(viewStart)) * scale;
-            g.drawVerticalLine(juce::roundToInt(x), 585.0f, 696.0f);
+            g.drawVerticalLine(juce::roundToInt(x), 585.0f, 704.0f);
         }
         for (int stem = 0; stem < risco::Song::stemCount; ++stem) {
             const int selected = song.stemMeter[static_cast<size_t>(stem)];
@@ -5334,8 +5617,8 @@ private:
             g.setColour(juce::Colour(0xffffc65c).withAlpha(0.34f));
             for (int beat = first; beat <= lastLine; beat += step) {
                 const float x = left + (float(beat) - float(viewStart)) * scale;
-                const float y = 586.0f + float(stem) * 22.0f;
-                g.drawVerticalLine(juce::roundToInt(x), y, y + 28.0f);
+                const float y = 586.0f + float(stem) * 24.0f;
+                g.drawVerticalLine(juce::roundToInt(x), y, y + 20.0f);
             }
         }
         for (int pass = 0; pass < song.placementCount; ++pass) {
@@ -5356,11 +5639,11 @@ private:
                 ? placementDragStem : p.stem;
             const float x = left + (float(visibleStart) - float(viewStart)) * scale;
             const float w = std::max(2.0f, visibleLength * scale - 2.0f);
-            const float y = 587.0f + float(visibleStem) * 22.0f;
+            const float y = 587.0f + float(visibleStem) * 24.0f;
             const bool isActive = activePlacements[static_cast<size_t>(i)];
             if (isActive) {
                 g.setColour(juce::Colour(0xffffc65c).withAlpha(0.25f));
-                g.fillRoundedRectangle(x - 3.0f, y - 2.0f, w + 6.0f, 22.0f, 5.0f);
+                g.fillRoundedRectangle(x - 3.0f, y - 2.0f, w + 6.0f, 24.0f, 5.0f);
             }
             auto blockColour = juce::Colour(graffitiColours[static_cast<std::size_t>(p.cellId) % graffitiColours.size()]);
             if (i == draggedPlacement && placementDragMoved) blockColour = blockColour.brighter(0.25f);
@@ -5471,22 +5754,22 @@ private:
         return std::clamp(int(std::floor(gridViewStart() +
                           (float(x) - gridTimelineLeft()) / scale)), 0, 4096);
     }
-    float gridTimelineLeft() const noexcept { return 116.0f; }
-    float gridTimelineRight() const noexcept { return 1028.0f; } // 12 before mixer controls.
+    float gridTimelineLeft() const noexcept { return 176.0f; }
+    float gridTimelineRight() const noexcept { return 996.0f; } // Gap before the expanded stem mixer.
     float gridTimelineWidth() const noexcept { return gridTimelineRight() - gridTimelineLeft(); }
     int gridStemAtY(int y) const noexcept {
-        return std::clamp((y - 586 + 11) / 22, 0, risco::Song::stemCount - 1);
+        return std::clamp((y - 586 + 12) / 24, 0, risco::Song::stemCount - 1);
     }
     int placementAtGridPoint(juce::Point<int> point, bool skipSelected = false) const {
-        if (point.y < 585 || point.y > 696 || float(point.x) > gridTimelineRight()) return -1;
+        if (point.y < 585 || point.y > 704 || float(point.x) > gridTimelineRight()) return -1;
         const float scale = gridTimelineWidth() / float(gridViewSpan());
         const auto contains = [this, &point, scale](int index) {
             const auto& p = song.grid[static_cast<size_t>(index)];
             const float x = gridTimelineLeft() + (p.startBeat - gridViewStart()) * scale;
             const float w = std::max(2.0f, placementBeats(p) * scale - 2.0f);
-            const float y = 587.0f + float(p.stem) * 22.0f;
+            const float y = 587.0f + float(p.stem) * 24.0f;
             return float(point.x) >= x && float(point.x) <= x + w &&
-                   float(point.y) >= y && float(point.y) <= y + 18.0f;
+                   float(point.y) >= y && float(point.y) <= y + 20.0f;
         };
         if (!skipSelected && selectedPlacement >= 0 && selectedPlacement < song.placementCount &&
             contains(selectedPlacement)) return selectedPlacement;
@@ -5596,7 +5879,7 @@ private:
         repaint();
     }
     void handleGridClick(juce::Point<int> point) {
-        if (point.y < 585 || point.y > 696) return;
+        if (point.y < 585 || point.y > 704) return;
         const int beat = beatAtGridX(point.x);
         startBeat.setText(juce::String(beat));
         if (autoRouteButton.getToggleState()) {
@@ -5770,75 +6053,76 @@ private:
             status.setText(utf8("Catálogo persistente limpo; nenhum projeto-fonte foi alterado."),juce::dontSendNotification);
         else status.setText(utf8("Não foi possível limpar o catálogo persistente local."),juce::dontSendNotification);
     }
-    void showLibraryMatches(juce::String query, juce::StringArray allowedSources = {}, juce::String groupName = {}) {
-        const auto* sourceFilter = allowedSources.isEmpty() ? nullptr : &allowedSources;
-        auto matches = std::make_shared<std::vector<ProjectLibraryMatch>>(
-            searchProjectLibraries(libraryIndex,query,128,sourceFilter));
-        if (matches->empty()) {
-            status.setText(groupName.isEmpty() ? utf8("Nenhuma célula encontrada no índice da sessão.")
-                : utf8("Nenhuma célula do agrupamento está no índice carregado."),juce::dontSendNotification);
-            return;
-        }
-        juce::PopupMenu menu;
-        menu.addSectionHeader(utf8("Escolher candidato · até 128 resultados"));
-        for (size_t i = 0; i < matches->size(); ++i) {
-            const auto& match = (*matches)[i];
-            const auto& cell = match.song->bank[static_cast<size_t>(match.cellIndex)];
-            const auto name = juce::String::fromUTF8(cell.name.c_str());
-            menu.addItem(int(i)+1,juce::String::fromUTF8(match.displayName.c_str()) + utf8(" · ") +
-                (name.isEmpty() ? utf8("Célula") : name) + " #" + juce::String(cell.id));
-        }
-        juce::Component::SafePointer<MainComponent> safeThis(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&bankSelect),
-            [safeThis,matches](int choice) {
-                if (!safeThis || choice < 1 || choice > int(matches->size())) return;
-                const auto& match = (*matches)[static_cast<size_t>(choice-1)];
-                safeThis->libraryCandidateSong = match.song;
-                safeThis->libraryCandidateCell = match.cellIndex;
-                safeThis->libraryCandidateDescription = match.description;
-                safeThis->refreshBank(safeThis->bankSelectionBeforeMenu,false);
-                juce::PopupMenu actions;
-                actions.addSectionHeader(utf8("Candidato externo · ainda não importado"));
-                actions.addItem(1,utf8("Ouvir antes de importar"));
-                actions.addItem(2,utf8("Importar para o banco"));
-                actions.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&safeThis->bankSelect),
-                    [safeThis](int action) {
-                        if (!safeThis) return;
-                        if (action == 1) safeThis->previewLibraryCandidate();
-                        else if (action == 2) safeThis->importLibraryCandidate();
-                    });
-            });
+    void selectLibraryCandidate(const ProjectLibraryMatch& match) {
+        libraryCandidateSong = match.song;
+        libraryCandidateCell = match.cellIndex;
+        libraryCandidateDescription = match.description;
     }
-    void openLibrarySearch(ProjectLibraryGroup group = {}) {
-        if (libraryIndex.empty()) {
-            status.setText(utf8("O índice externo da sessão está vazio."),juce::dontSendNotification);
-            return;
+
+    bool isProjectAuditionActive() const {
+        return projectAudition != nullptr && activeSong.load(std::memory_order_acquire) == projectAudition &&
+               previewingCell && playing.load(std::memory_order_acquire);
+    }
+
+    void stopProjectAudition() {
+        if (projectAudition != nullptr && activeSong.load(std::memory_order_acquire) == projectAudition) {
+            playing.store(false, std::memory_order_release);
+            activeSong.store(nullptr, std::memory_order_release);
+            previewingCell = false;
         }
-        const auto title = group.name.isEmpty() ? utf8("Buscar no índice externo da sessão")
-            : utf8("Buscar no agrupamento · ") + group.name;
-        const auto count = group.sources.isEmpty() ? int(libraryIndex.size()) : int(std::count_if(
-            libraryIndex.begin(),libraryIndex.end(),[&](const ProjectLibraryEntry& entry) {
-                return group.sources.contains(juce::String::fromUTF8(entry.canonicalPath.c_str()),true);
-            }));
-        if (count == 0) {
-            status.setText(utf8("Reindexe as fontes escolhidas antes de buscar neste agrupamento."),juce::dontSendNotification);
-            return;
-        }
-        libraryDialog = std::make_unique<juce::AlertWindow>(title,
-            juce::String(count) + utf8(" projeto(s) carregado(s). Nome, fórmula, autor, origem ou ID; até 128 resultados."),
-            juce::MessageBoxIconType::NoIcon);
-        libraryDialog->addTextEditor("query","",utf8("Busca:"));
-        libraryDialog->addButton(uiText("Buscar", "Search", "Rechercher", "Buscar"),1,juce::KeyPress(juce::KeyPress::returnKey));
-        libraryDialog->addButton(uiText("Cancelar", "Cancel", "Annuler", "Cancelar"),0,juce::KeyPress(juce::KeyPress::escapeKey));
+        projectAudition = nullptr;
+    }
+
+    void closeProjectBrowser() {
+        stopProjectAudition();
+        projectBrowser->setVisible(false);
+        grabKeyboardFocus();
+    }
+
+    void showProjectSources(juce::Component& anchor) {
+        juce::PopupMenu menu;
+        const bool idle = !libraryResult && libraryPendingFiles.empty();
+        menu.addItem(1, uiText("Adicionar projetos…", "Add projects…", "Ajouter des projets…", "Añadir proyectos…"),
+                     idle && librarySourcePaths.size() < 8);
+        menu.addItem(2, uiText("Reindexar catálogo", "Reindex catalog", "Réindexer le catalogue", "Reindexar catálogo"),
+                     idle && !librarySourcePaths.isEmpty());
+        menu.addItem(3, uiText("Criar agrupamento…", "Create group…", "Créer un groupe…", "Crear grupo…"),
+                     idle && libraryGroups.size() < 16);
         juce::Component::SafePointer<MainComponent> safeThis(this);
-        const auto allowedSources = group.sources;
-        const auto groupName = group.name;
-        libraryDialog->enterModalState(true,juce::ModalCallbackFunction::create([safeThis,allowedSources,groupName](int choice) {
-            if (!safeThis || !safeThis->libraryDialog) return;
-            const auto query = safeThis->libraryDialog->getTextEditorContents("query").substring(0,128);
-            safeThis->libraryDialog.reset();
-            if (choice == 1) safeThis->showLibraryMatches(query,allowedSources,groupName);
-        }),false);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor), [safeThis](int choice) {
+            if (!safeThis || choice < 1 || choice > 3) return;
+            safeThis->closeProjectBrowser();
+            if (choice == 1) safeThis->chooseLibraryProject();
+            else if (choice == 2) safeThis->reindexSavedLibrary();
+            else safeThis->createLibraryGroup();
+        });
+    }
+
+    void openLibrarySearch(ProjectLibraryGroup group = {}) {
+        stopProjectAudition();
+        projectBrowser = std::make_unique<ProjectBrowser>(libraryIndex, libraryGroups,
+                                                          group.name, languageSelect.getSelectedId());
+        projectBrowser->onListen = [this](const auto& match) {
+            selectLibraryCandidate(match);
+            if (previewLibraryCandidate()) projectAudition = activeSong.load(std::memory_order_acquire);
+            refreshBank(selectedCellIndex(), false);
+            projectBrowser->setFeedback(status.getText());
+        };
+        projectBrowser->onStop = [this] {
+            stopProjectAudition();
+            projectBrowser->setFeedback(uiText("Pré-escuta parada.", "Preview stopped.", "Aperçu arrêté.", "Vista previa detenida."));
+        };
+        projectBrowser->onImport = [this](const auto& match) {
+            selectLibraryCandidate(match);
+            importLibraryCandidate();
+            projectBrowser->setFeedback(status.getText());
+        };
+        projectBrowser->onSources = [this](auto& anchor) { showProjectSources(anchor); };
+        projectBrowser->onClose = [this] { closeProjectBrowser(); };
+        projectBrowser->setBounds(getLocalBounds());
+        addAndMakeVisible(*projectBrowser);
+        projectBrowser->toFront(true);
+        projectBrowser->focusSearch();
     }
     void openLibraryGroupSearch() {
         if (libraryGroups.empty()) {
@@ -5876,11 +6160,12 @@ private:
         status.setText(utf8("Agrupamento excluído: ") + removedName + utf8(" · as fontes e outros grupos foram preservados."),juce::dontSendNotification);
         refreshBank(bankSelect.getSelectedId() - 1,false);
     }
-    void previewLibraryCandidate() {
-        if (!libraryCandidateSong || libraryCandidateCell < 0 || libraryCandidateCell >= libraryCandidateSong->cellCount) return;
+    bool previewLibraryCandidate() {
+        if (!libraryCandidateSong || libraryCandidateCell < 0 || libraryCandidateCell >= libraryCandidateSong->cellCount) return false;
+        pruneAudioSnapshots();
         if (songSnapshots.size() >= 64) {
             status.setText(utf8("Limite de 64 reproduções nesta sessão; reinicie a maquete."),juce::dontSendNotification);
-            return;
+            return false;
         }
         auto preview = std::make_unique<risco::Song>();
         preview->bpm = song.bpm; preview->beatsPerBar = song.beatsPerBar;
@@ -5903,33 +6188,40 @@ private:
         next->applyStemAutomation = false;
         if (next->count == 0) {
             status.setText(utf8("Não foi possível preparar o candidato externo."),juce::dontSendNotification);
-            return;
+            return false;
         }
         const auto* pointer = next.get();
         songSnapshots.push_back(std::move(next));
         previewingCell = true; playing.store(false,std::memory_order_release);
         directEnabled.store(false,std::memory_order_release); directMode.setToggleState(false,juce::dontSendNotification);
         autoMode.setToggleState(false,juce::dontSendNotification); active.store(nullptr,std::memory_order_release);
+        liveInputPlayback.store(nullptr, std::memory_order_release);
+        loopEnabled.store(false, std::memory_order_release);
+        loopMode.setToggleState(false, juce::dontSendNotification);
         activeSong.store(pointer,std::memory_order_release); restart.store(true,std::memory_order_release);
         playing.store(true,std::memory_order_release);
-        status.setText(utf8("Pré-escuta externa · ainda não importada. Use Banco → Importar candidato externo para confirmar."),
+        status.setText(uiText("Pré-escuta externa", "External preview", "Aperçu externe", "Vista previa externa") +
+                       utf8(" · ") + juce::String::fromUTF8(preview->bank[0].name.c_str()),
             juce::dontSendNotification);
+        return true;
     }
     void importLibraryCandidate() {
         if (!libraryCandidateSong || libraryCandidateCell < 0 || libraryCandidateCell >= libraryCandidateSong->cellCount) return;
-        const int selected = selectedCellIndex();
         const auto id = risco::importCell(song,libraryCandidateSong->bank[static_cast<size_t>(libraryCandidateCell)],
             libraryCandidateDescription);
         if (id == 0) {
-            status.setText(utf8("Importação recusada: banco cheio, célula inválida ou histórico de origem excedido."),
+            status.setText(uiText("Não foi possível importar a célula. Confira o banco e a origem.",
+                                  "Could not import the cell. Check the bank and the source.",
+                                  "Importation impossible. Vérifiez la banque et la source.",
+                                  "No se pudo importar la célula. Revise el banco y la fuente."),
                 juce::dontSendNotification);
             return;
         }
         bankQuery.clear(); bankFavoritesOnly = false;
         libraryCandidateSong.reset(); libraryCandidateCell = -1; libraryCandidateDescription.clear();
-        refreshBank(selected,false);
-        status.setText(utf8("Célula externa importada no banco #")+juce::String(id)+
-            utf8(" · não foi inserida na grade; origem disponível em Proveniência."),juce::dontSendNotification);
+        refreshBank(song.cellCount - 1, false);
+        status.setText(uiText("Célula importada no banco #", "Cell imported to bank #", "Cellule importée en banque #",
+                              "Célula importada al banco #") + juce::String(id), juce::dontSendNotification);
     }
     void finishLibraryRead() {
         if (!libraryResult || !libraryResult->done.load(std::memory_order_acquire)) return;
@@ -5983,8 +6275,7 @@ private:
         bankSelect.addItem(utf8("Mostrar todas"), 1003);
         bankSelect.addItem(utf8("Proveniência da seleção"), 1004);
         bankSelect.addItem(utf8("Indexar projetos externos…"), 1005);
-        bankSelect.addItem(utf8("Buscar no índice externo · ")+juce::String(libraryIndex.size())+utf8(" projeto(s)"),1006);
-        bankSelect.setItemEnabled(1006,!libraryIndex.empty());
+        bankSelect.addItem(uiText("Repertório de projetos…", "Project library…", "Répertoire de projets…", "Repertorio de proyectos…"), 1006);
         bankSelect.addItem(utf8("Ouvir candidato externo"),1007);
         bankSelect.addItem(utf8("Importar candidato externo"),1008);
         bankSelect.setItemEnabled(1007,libraryCandidateSong != nullptr && libraryCandidateCell >= 0);
@@ -6587,6 +6878,7 @@ private:
             if (plan.generatorVersion >= 8 && plan.arrangeByParts) {
                 risco::SeedTrackOptions tempoOptions;
                 tempoOptions.bpm = plan.bpm;
+                tempoOptions.durationBars = plan.durationBars;
                 tempoOptions.surprise = plan.surprise;
                 tempoOptions.arrangeByParts = true;
                 tempoOptions.generatorVersion = plan.generatorVersion;
@@ -6750,17 +7042,10 @@ private:
                                  "La carpeta del álbum necesita 64 MiB libres."), juce::dontSendNotification);
             return;
         }
-        showActivity(uiText("Preparando ", "Preparing ", "Préparation de ", "Preparando ") +
-            juce::String(manifest.count) + uiText(" projetos .risco · ", " .risco projects · ",
-            " projets .risco · ", " proyectos .risco · ") + directory.getFileName());
         lastAlbumDirectory = directory;
         albumJob = std::make_unique<AlbumGenerationJob>(
             std::move(manifest), directory, languageSelect.getSelectedId() - 1);
-        juce::Component::SafePointer<MainComponent> safeThis(this);
-        albumJob->completed = [safeThis](juce::String result) {
-            if (safeThis) safeThis->showActivity(result);
-        };
-        albumJob->launchThread(juce::Thread::Priority::low);
+        beginBackgroundTask(*albumJob, 1);
     }
 
     void openAlbumFolderChooser(bool resumeProjects = false) {
@@ -6811,17 +7096,13 @@ private:
                                              juce::dontSendNotification);
                     return;
                 }
-                safeThis->showActivity(safeThis->uiText("Preparando render · ", "Preparing render · ", "Préparation du rendu · ", "Preparando render · ") + juce::String(manifest.count) + safeThis->uiText(" faixas", " tracks", " morceaux", " piezas"));
                 safeThis->lastAlbumDirectory = directory;
                 safeThis->status.setText(safeThis->uiText("Pasta do álbum · ", "Album folder · ", "Dossier de l’album · ", "Carpeta del álbum · ") + directory.getFullPathName(),
                                          juce::dontSendNotification);
                 safeThis->albumRenderJob = std::make_unique<AlbumRenderJob>(
-                    std::move(manifest), directory, safeThis.getComponent(),
+                    std::move(manifest), directory,
                     safeThis->languageSelect.getSelectedId() - 1);
-                safeThis->albumRenderJob->completed = [safeThis](juce::String result) {
-                    if (safeThis) safeThis->showActivity(result);
-                };
-                safeThis->albumRenderJob->launchThread(juce::Thread::Priority::low);
+                safeThis->beginBackgroundTask(*safeThis->albumRenderJob, 2);
             });
     }
     static std::uint64_t freshSeedTrackSeed(std::uint64_t materialSeed, std::uint64_t previous = 0) {
@@ -6836,7 +7117,280 @@ private:
         return seed;
     }
 
-    void openSeedTrackDialog() {
+    struct TrackSourceMaterial {
+        risco::SeedTrackMotif motif;
+        std::uint64_t fingerprint = 0;
+        std::string provenance;
+        std::uint64_t rank = 0;
+    };
+
+    struct TrackRepertoire {
+        std::vector<ProjectLibraryEntry> projects;
+        risco::FormulaLibrary formulas;
+        std::vector<risco::FormulaRecord> catalog;
+        risco::FormulaScalePreset scale;
+        int tonic;
+    };
+
+    static std::vector<TrackSourceMaterial> collectTrackSourceMaterials(
+            std::uint64_t seed, const risco::Song& song, const TrackRepertoire& repertoire,
+            const risco::SeedTrackProgress& progress) {
+        std::vector<TrackSourceMaterial> candidates;
+        candidates.reserve(static_cast<std::size_t>(song.cellCount) +
+            repertoire.projects.size() * 16 + 32u);
+        const auto formulaRecordMotif = [&](const risco::FormulaRecord& record) -> risco::SeedTrackMotif {
+            risco::BytebeatProgram program;
+            std::string error;
+            if (!risco::compileBytebeat(record.expression, program, error)) return {};
+            return risco::seedTrackMotif(risco::composeFormulaEvents(program, song.bpm, song.beatsPerBar,
+                repertoire.scale, risco::FormulaScaleMotion::follow, repertoire.tonic).sequence);
+        };
+        int total = song.cellCount + repertoire.formulas.count + static_cast<int>(repertoire.catalog.size());
+        for (const auto& project : repertoire.projects)
+            if (project.song) total += project.song->cellCount;
+        int scanned = 0;
+        const auto advance = [&] { return progress(scanned++, std::max(1, total)); };
+        const auto motifIdentity = [](const risco::SeedTrackMotif& motif) {
+            std::string value;
+            value.reserve(32);
+            for (int i = 0; i < motif.count; ++i) {
+                const auto& note = motif.notes[static_cast<std::size_t>(i)];
+                value += std::to_string(note.tick) + ":" + std::to_string(note.semitones) + ";";
+            }
+            return value;
+        };
+        const auto appendCell = [&](const risco::Cell& cell, const std::string& collection) {
+            risco::SeedTrackMotif motif;
+            if (cell.formulaEvents.count >= 3) motif = risco::seedTrackMotif(cell.formulaEvents);
+            if (motif.count < 3 && risco::validInscription(cell.inscription))
+                motif = risco::seedTrackMotif(risco::compose(cell.inscription));
+            if (motif.count < 3 && cell.bytebeatFormula) {
+                risco::FormulaRecord record{cell.name, cell.formulaExpression,
+                    cell.formulaOrigin.author, cell.formulaOrigin.source,
+                    cell.formulaOrigin.sourceId, cell.formulaOrigin.license};
+                motif = formulaRecordMotif(record);
+            }
+            if (motif.count < 3) return;
+            const auto& origin = cell.formulaOrigin;
+            const std::string provenance = "collection=" + collection + "; cell=" + cell.name +
+                "; author=" + origin.author + "; source=" + origin.source +
+                "; sourceId=" + origin.sourceId + "; license=" + origin.license +
+                "; imported=" + cell.importProvenance;
+            if (provenance.size() > 880) return;
+            const auto identity = provenance + "; motif=" + motifIdentity(motif);
+            const auto fingerprint = risco::formulaSeedFromText(identity);
+            if (fingerprint == 0) return;
+            candidates.push_back({motif, fingerprint, provenance,
+                risco::formulaSeedFromText(std::to_string(seed) + ":" + std::to_string(fingerprint))});
+        };
+        for (int i = 0; i < song.cellCount; ++i) {
+            if (!advance()) return {};
+            appendCell(song.bank[static_cast<std::size_t>(i)], "bank");
+        }
+        for (const auto& project : repertoire.projects) {
+            if (!project.song) continue;
+            const auto collection = "project=" + project.displayName;
+            for (int i = 0; i < project.song->cellCount; ++i) {
+                if (!advance()) return {};
+                appendCell(project.song->bank[static_cast<std::size_t>(i)], collection);
+            }
+        }
+        const auto appendFormula = [&](const risco::FormulaRecord& record, const std::string& collection) {
+            const auto motif = formulaRecordMotif(record);
+            if (motif.count < 3) return;
+            const std::string provenance = "collection=" + collection + "; formula=" + record.name +
+                "; author=" + record.author + "; source=" + record.source +
+                "; sourceId=" + record.sourceId + "; license=" + record.license +
+                "; expression=" + record.expression;
+            if (provenance.size() > 880) return;
+            const auto fingerprint = risco::formulaSeedFromText(provenance + "; motif=" + motifIdentity(motif));
+            if (fingerprint == 0) return;
+            candidates.push_back({motif, fingerprint, provenance,
+                risco::formulaSeedFromText(std::to_string(seed) + ":" + std::to_string(fingerprint))});
+        };
+        for (int i = 0; i < repertoire.formulas.count; ++i) {
+            if (!advance()) return {};
+            appendFormula(repertoire.formulas.records[static_cast<std::size_t>(i)], "Risco formula library");
+        }
+        for (const auto& record : repertoire.catalog) {
+            if (!advance()) return {};
+            appendFormula(record, "Dollchan catalog");
+        }
+        if (!progress(scanned, std::max(1, total))) return {};
+        std::stable_sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
+            return a.rank > b.rank;
+        });
+        std::vector<TrackSourceMaterial> selected;
+        selected.reserve(risco::seedTrackBorrowedMotifCapacity);
+        for (const auto& candidate : candidates) {
+            if (std::any_of(selected.begin(), selected.end(), [&](const auto& item) {
+                    return item.fingerprint == candidate.fingerprint;
+                })) continue;
+            if (!selected.empty()) {
+                const auto& a = selected.front().motif;
+                const auto& b = candidate.motif;
+                const int pairs = std::min(a.count, b.count) - 1;
+                double distance = 0.0;
+                for (int i = 1; i <= pairs; ++i) {
+                    distance += std::min(1.0, std::abs((a.notes[static_cast<std::size_t>(i)].tick -
+                        a.notes[static_cast<std::size_t>(i - 1)].tick) -
+                        (b.notes[static_cast<std::size_t>(i)].tick - b.notes[static_cast<std::size_t>(i - 1)].tick)) / 4.0);
+                    distance += std::min(1.0, std::abs((a.notes[static_cast<std::size_t>(i)].semitones -
+                        a.notes[static_cast<std::size_t>(i - 1)].semitones) -
+                        (b.notes[static_cast<std::size_t>(i)].semitones - b.notes[static_cast<std::size_t>(i - 1)].semitones)) / 12.0);
+                }
+                if (pairs > 0 && distance / (2.0 * pairs) < 0.20) continue;
+            }
+            selected.push_back(candidate);
+            if (selected.size() >= risco::seedTrackBorrowedMotifCapacity) break;
+        }
+        return selected;
+    }
+
+    std::uint64_t seedTrackContextFingerprint() const {
+        auto fingerprint = std::uint64_t{0x53455353494f4e31ULL};
+        const auto fold = [&fingerprint](std::uint64_t value) {
+            value += 0x9e3779b97f4a7c15ULL;
+            value = (value ^ (value >> 30u)) * 0xbf58476d1ce4e5b9ULL;
+            value = (value ^ (value >> 27u)) * 0x94d049bb133111ebULL;
+            fingerprint ^= value ^ (value >> 31u);
+            fingerprint = (fingerprint << 17u) | (fingerprint >> 47u);
+            fingerprint *= 0x9e3779b185ebca87ULL;
+        };
+        const auto foldText = [&fold](const juce::String& text) {
+            if (text.isNotEmpty()) fold(risco::formulaSeedFromText(text.toStdString()));
+        };
+        fold(lastSeed);
+        fold(currentPhraseSeed);
+        fold(generationIndex);
+        foldText(formulaInput.getText());
+        foldText(compiledFormulaExpression);
+        fold(static_cast<std::uint64_t>(std::lround(renderingBpm.load(std::memory_order_relaxed) * 100.0)));
+        fold(static_cast<std::uint64_t>(renderingBits.load(std::memory_order_relaxed)));
+        fold(static_cast<std::uint64_t>(renderingTimbre.load(std::memory_order_relaxed)));
+        fold(static_cast<std::uint64_t>(renderingShape.load(std::memory_order_relaxed)));
+        fold(static_cast<std::uint64_t>(std::lround(renderingDrive.load(std::memory_order_relaxed) * 100.0f)));
+        fold(static_cast<std::uint64_t>(formulaScaleSelect.getSelectedId()));
+        fold(static_cast<std::uint64_t>(formulaTonicSelect.getSelectedId()));
+        fold(static_cast<std::uint64_t>(meterSelect.getSelectedId()));
+        fold(static_cast<std::uint64_t>(formulaProgressionChoice));
+        fold(static_cast<std::uint64_t>(formulaSubdivisionChoice));
+        fold(static_cast<std::uint64_t>(formulaSyncopationChoice ? 1 : 0));
+        fold(static_cast<std::uint64_t>(song.cellCount));
+        for (int i = 0; i < song.cellCount; ++i) {
+            const auto& cell = song.bank[static_cast<std::size_t>(i)];
+            fold(cell.id); fold(cell.revision); fold(static_cast<std::uint64_t>(cell.kind));
+            fold(static_cast<std::uint64_t>(cell.role));
+            foldText(juce::String::fromUTF8(cell.name.c_str()));
+            foldText(juce::String::fromUTF8(cell.formulaExpression.c_str()));
+            fold(cell.formulaEvents.count);
+            const int count = std::clamp(cell.formulaEvents.count, 0,
+                static_cast<int>(cell.formulaEvents.notes.size()));
+            for (int note = 0; note < count; ++note) {
+                const auto& event = cell.formulaEvents.notes[static_cast<std::size_t>(note)];
+                fold(static_cast<std::uint64_t>(std::llround(std::max(0.0, event.start) * 1000.0)));
+                fold(static_cast<std::uint64_t>(std::llround(std::max(0.0, event.duration) * 1000.0)));
+                fold(static_cast<std::uint64_t>(std::llround(1200.0 * std::log2(std::max(1.0, event.frequency) / 440.0) + 48000.0)));
+            }
+            const int strokes = std::clamp(cell.inscription.count, 0,
+                static_cast<int>(cell.inscription.strokes.size()));
+            for (int stroke = 0; stroke < strokes; ++stroke) {
+                const auto& path = cell.inscription.strokes[static_cast<std::size_t>(stroke)];
+                fold(path.count); fold(path.crossed ? 1u : 0u);
+                const int points = std::clamp(path.count, 0, static_cast<int>(path.points.size()));
+                for (int point = 0; point < points; ++point) {
+                    const auto& p = path.points[static_cast<std::size_t>(point)];
+                    fold(static_cast<std::uint64_t>(std::lround(std::clamp(p.x, 0.0f, 1.0f) * 1023.0f)));
+                    fold(static_cast<std::uint64_t>(std::lround(std::clamp(p.y, 0.0f, 1.0f) * 1023.0f)));
+                    fold(static_cast<std::uint64_t>(std::lround(std::clamp(p.pressure, 0.0f, 1.0f) * 255.0f)));
+                }
+            }
+        }
+        fold(song.placementCount);
+        for (int i = 0; i < song.placementCount; ++i) {
+            const auto& placement = song.grid[static_cast<std::size_t>(i)];
+            fold(placement.cellId); fold(static_cast<std::uint64_t>(placement.startBeat));
+            fold(static_cast<std::uint64_t>(placement.repeats)); fold(static_cast<std::uint64_t>(placement.stem + 1));
+        }
+        const auto foldCellCollection = [&fold, &foldText](const risco::Song& source) {
+            fold(static_cast<std::uint64_t>(source.cellCount));
+            for (int i = 0; i < source.cellCount; ++i) {
+                const auto& cell = source.bank[static_cast<std::size_t>(i)];
+                fold(cell.id); fold(cell.revision); fold(static_cast<std::uint64_t>(cell.kind));
+                fold(static_cast<std::uint64_t>(cell.role)); fold(cell.favorite ? 1u : 0u);
+                foldText(juce::String::fromUTF8(cell.name.c_str()));
+                foldText(juce::String::fromUTF8(cell.formulaExpression.c_str()));
+                foldText(juce::String::fromUTF8(cell.formulaOrigin.author.c_str()));
+                foldText(juce::String::fromUTF8(cell.formulaOrigin.sourceId.c_str()));
+                foldText(juce::String::fromUTF8(cell.formulaOrigin.license.c_str()));
+                foldText(juce::String::fromUTF8(cell.importProvenance.c_str()));
+                fold(cell.formulaEvents.count);
+                const int noteCount = std::clamp(cell.formulaEvents.count, 0,
+                    static_cast<int>(cell.formulaEvents.notes.size()));
+                for (int note = 0; note < noteCount; ++note) {
+                    const auto& event = cell.formulaEvents.notes[static_cast<std::size_t>(note)];
+                    fold(static_cast<std::uint64_t>(std::llround(std::max(0.0, event.start) * 1000.0)));
+                    fold(static_cast<std::uint64_t>(std::llround(1200.0 *
+                        std::log2(std::max(1.0, event.frequency) / 440.0) + 48000.0)));
+                }
+                if (cell.inscription.count > 0)
+                    fold(risco::formulaSeedFromDrawing(cell.inscription));
+            }
+        };
+        for (int i = 0; i < formulaLibrary.count; ++i) {
+            const auto& item = formulaLibrary.records[static_cast<std::size_t>(i)];
+            foldText(juce::String::fromUTF8(item.name.c_str()));
+            foldText(juce::String::fromUTF8(item.expression.c_str()));
+            foldText(juce::String::fromUTF8(item.author.c_str()));
+            foldText(juce::String::fromUTF8(item.sourceId.c_str()));
+        }
+        for (std::size_t i = 0; i < std::min<std::size_t>(catalogCandidates.size(), 1024u); ++i) {
+            const auto& item = catalogCandidates[i];
+            foldText(juce::String::fromUTF8(item.name.c_str()));
+            foldText(juce::String::fromUTF8(item.expression.c_str()));
+            foldText(juce::String::fromUTF8(item.author.c_str()));
+            foldText(juce::String::fromUTF8(item.sourceId.c_str()));
+        }
+        for (const auto& project : libraryIndex) {
+            foldText(juce::String::fromUTF8(project.displayName.c_str()));
+            if (project.song) foldCellCollection(*project.song);
+        }
+        const auto published = publishedScopeWriteIndex.load(std::memory_order_acquire);
+        const auto available = std::min<std::uint64_t>(published, scope.size());
+        const auto samples = std::min<std::uint64_t>(available, 256);
+        for (std::uint64_t i = 0; i < samples; ++i) {
+            const auto offset = samples <= 1 ? 0 : i * (available - 1) / (samples - 1);
+            const auto index = (published - available + offset) % scope.size();
+            const float sample = scope[static_cast<std::size_t>(index)].load(std::memory_order_relaxed);
+            fold(static_cast<std::uint64_t>(std::lround(std::clamp(sample, -1.0f, 1.0f) * 32767.0f) + 32768));
+        }
+        return fingerprint == 0 ? 1 : fingerprint;
+    }
+
+    void openSeedTrackDialog(bool chooseNew = false) {
+        refreshBackgroundTasks();
+        if (trackJob && trackJob->isThreadRunning()) {
+            setTaskPanelVisible(true);
+            return;
+        }
+        if (!chooseNew && pendingTrack) {
+            juce::PopupMenu menu;
+            menu.addItem(1, generatedPlaybackSource == GeneratedPlaybackSource::track
+                ? uiText("Parar faixa", "Stop track", "Arrêter le morceau", "Parar pieza")
+                : uiText("Tocar faixa", "Play track", "Écouter le morceau", "Tocar pieza"));
+            menu.addItem(2, uiText("Revisar faixa…", "Review track…", "Revoir le morceau…", "Revisar pieza…"));
+            menu.addItem(3, uiText("Gerar outra faixa…", "Generate another track…", "Générer un autre morceau…", "Generar otra pieza…"));
+            juce::Component::SafePointer<MainComponent> safeThis(this);
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&seedTrackButton),
+                [safeThis](int choice) {
+                    if (!safeThis) return;
+                    if (choice == 1) safeThis->togglePendingTrackPlayback();
+                    if (choice == 2) safeThis->reviewPendingTrack();
+                    if (choice == 3) safeThis->openSeedTrackDialog(true);
+                });
+            return;
+        }
+        const auto contextFingerprint = seedTrackContextFingerprint();
         seedTrackDialog = std::make_unique<juce::AlertWindow>(
             uiText("Gerar faixa completa", "Generate a full track", "Générer un morceau complet", "Generar pieza completa"),
             uiText("Gera uma faixa editável em cinco canais. Com Texto ou Desenho como origem, a faixa apresenta e retoma um motivo da inscrição. Ouça a proposta antes de salvar.",
@@ -6925,7 +7479,7 @@ private:
             juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<MainComponent> safeThis(this);
         seedTrackDialog->enterModalState(true, juce::ModalCallbackFunction::create(
-            [safeThis, materialSeed, material, cue, motif, defaultSeed](int choice) {
+            [safeThis, materialSeed, material, cue, motif, defaultSeed, contextFingerprint](int choice) {
                 if (!safeThis || !safeThis->seedTrackDialog) return;
                 const auto text = safeThis->seedTrackDialog->getTextEditorContents("seed").trim().toStdString();
                 const auto* formChoice = safeThis->seedTrackDialog->getComboBoxComponent("form");
@@ -6962,13 +7516,17 @@ private:
                         return;
                     }
                 }
+                const auto seedText = std::to_string(seed) + ":" + std::to_string(contextFingerprint);
+                seed = risco::formulaSeedFromText(seedText);
+                if (seed == 0) seed = 1;
                 risco::SeedTrackOptions options;
-                options.generatorVersion = 9;
+                options.generatorVersion = 10;
                 options.form = formChoice->getSelectedId() == 2
                     ? risco::SeedTrackForm::collage : risco::SeedTrackForm::arc;
                 options.arrangeByParts = arrangementChoice->getSelectedId() == 1;
                 options.material = material;
                 options.materialSeed = material == risco::SeedTrackMaterial::none ? 0 : materialSeed;
+                options.contextFingerprint = contextFingerprint;
                 options.cue = options.arrangeByParts ? cue : risco::SeedTrackCue::none;
                 options.motif = motif;
                 if (motif.count > 0) options.motifStem = material == risco::SeedTrackMaterial::text ? 0 : 4;
@@ -6988,13 +7546,162 @@ private:
                     motifReturnChoice->getText().toLowerCase() + utf8(" · ") +
                     pulseChoice->getText() + utf8(" · ") + paletteChoice->getText();
                 safeThis->seedTrackDialog.reset();
-                safeThis->showSeedTrackProposal(seed, choices, options, {}, {});
+                safeThis->showSeedTrackProposal(seed, choices, options, {}, {}, true, true);
             }), false);
     }
     struct SeedTrackProposal {
         std::shared_ptr<risco::Song> song;
         risco::SeedTrackOptions options;
     };
+
+    struct PendingTrack {
+        SeedTrackProposal take, alternate;
+        juce::String choices;
+        juce::String notice;
+    };
+
+    enum class GeneratedPlaybackSource { none, track, album };
+
+    juce::String startGeneratedPlayback(std::shared_ptr<const risco::Song> candidate,
+                                         GeneratedPlaybackSource source, const juce::String& title) {
+        auto* device = deviceManager.getCurrentAudioDevice();
+        if (!device || !device->isPlaying())
+            return uiText("Nenhuma saída de áudio ativa.", "No active audio output.",
+                          "Aucune sortie audio active.", "No hay salida de audio activa.");
+        double rate;
+        {
+            const juce::ScopedLock lock(deviceManager.getAudioCallbackLock());
+            rate = sampleRate;
+        }
+        auto playback = std::make_unique<risco::SongPlayback>(risco::prepareSongPlayback(*candidate));
+        if (!std::isfinite(rate) || rate <= 0.0 || playback->count == 0 ||
+            !risco::SongRender::validDuration(playback->end))
+            return uiText("Não foi possível preparar a reprodução.", "Could not prepare playback.",
+                          "Impossible de préparer la lecture.", "No se pudo preparar la reproducción.");
+        auto next = std::make_unique<SeedTrackPreview>(std::move(candidate), std::move(playback), rate);
+        stopFormulaAudition();
+        {
+            const juce::ScopedLock lock(deviceManager.getAudioCallbackLock());
+            seedTrackPreview.swap(next);
+            seedTrackPreviewPlaying.store(true, std::memory_order_relaxed);
+        }
+        generatedPlaybackSource = source;
+        generatedPlaybackTitle = title;
+        showActivity(uiText("Tocando ", "Playing ", "Lecture de ", "Reproduciendo ") + title);
+        return {};
+    }
+
+    void stopGeneratedPlayback(bool reachedEnd = false) {
+        if (!seedTrackPreview) return;
+        std::unique_ptr<SeedTrackPreview> finished;
+        {
+            const juce::ScopedLock lock(deviceManager.getAudioCallbackLock());
+            finished.swap(seedTrackPreview);
+            seedTrackPreviewPlaying.store(false, std::memory_order_relaxed);
+        }
+        generatedPlaybackSource = GeneratedPlaybackSource::none;
+        generatedPlaybackTitle.clear();
+        showActivity(reachedEnd
+            ? uiText("Escuta concluída.", "Playback finished.", "Lecture terminée.", "Reproducción finalizada.")
+            : uiText("Escuta parada.", "Playback stopped.", "Lecture arrêtée.", "Reproducción detenida."));
+    }
+
+    void togglePendingTrackPlayback() {
+        if (!pendingTrack) return;
+        if (generatedPlaybackSource == GeneratedPlaybackSource::track &&
+            seedTrackPreviewPlaying.load(std::memory_order_relaxed)) {
+            stopGeneratedPlayback();
+        } else {
+            const auto title = uiText("faixa gerada", "generated track", "morceau généré", "pieza generada");
+            const auto error = startGeneratedPlayback(pendingTrack->take.song, GeneratedPlaybackSource::track, title);
+            if (error.isNotEmpty()) showGeneratedPlaybackError(0, error);
+        }
+        refreshBackgroundTasks();
+    }
+
+    void showGeneratedPlaybackError(size_t index, const juce::String& message) {
+        taskProgress[index].detail = message;
+        status.setText(message, juce::dontSendNotification);
+        showActivity(message);
+    }
+
+    bool openAlbumOutput(const juce::File& file) {
+       #if JUCE_LINUX
+        if (albumOpeners.size() >= 4) return false;
+        auto opener = std::make_unique<juce::ChildProcess>();
+        if (!opener->start(juce::StringArray{"xdg-open", file.getFullPathName()}, 0)) return false;
+        albumOpeners.push_back(std::move(opener));
+        return true;
+       #else
+        return file.startAsProcess();
+       #endif
+    }
+
+    void showAlbumPlaybackMenu(bool rendered) {
+        if (!rendered && generatedPlaybackSource == GeneratedPlaybackSource::album &&
+            seedTrackPreviewPlaying.load(std::memory_order_relaxed)) {
+            stopGeneratedPlayback();
+            refreshBackgroundTasks();
+            return;
+        }
+        const auto directory = rendered ? readyWavDirectory : readyAlbumDirectory;
+        const int row = rendered ? 2 : 1;
+        risco::AlbumManifest manifest;
+        if (!readAlbumFolder(directory, manifest)) {
+            showGeneratedPlaybackError(static_cast<size_t>(row), uiText("Pasta do álbum indisponível.", "Album folder unavailable.",
+                                                "Dossier de l’album indisponible.", "Carpeta del álbum no disponible."));
+            return;
+        }
+        juce::PopupMenu menu;
+        const auto title = juce::String::fromUTF8(manifest.title.c_str());
+        menu.addSectionHeader(title);
+        for (int i = 0; i < manifest.count; ++i) {
+            const auto& record = manifest.tracks[static_cast<size_t>(i)];
+            const auto label = uiText("Faixa ", "Track ", "Morceau ", "Pieza ") +
+                juce::String(i + 1).paddedLeft('0', 2) + utf8(" · ") +
+                juce::String(record.plan.bpm, 1) + " BPM";
+            menu.addItem(i + 1, label, rendered ? record.state == risco::AlbumTrackState::rendered
+                                               : record.state != risco::AlbumTrackState::planned);
+        }
+        juce::Component::SafePointer<MainComponent> safeThis(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&taskPanel.playbackButton(row)),
+            [safeThis, directory, title, rendered, manifest = std::move(manifest)](int choice) {
+                if (!safeThis || choice < 1 || choice > manifest.count) return;
+                const auto& track = manifest.tracks[static_cast<size_t>(choice - 1)];
+                if (!rendered) {
+                    safeThis->playAlbumProject(directory, title, track, choice);
+                    return;
+                }
+                const auto wav = directory.getChildFile(juce::String::fromUTF8(track.renderFile.c_str()));
+                if (wav.existsAsFile() && safeThis->openAlbumOutput(wav)) return;
+                safeThis->showGeneratedPlaybackError(2, safeThis->uiText("Não foi possível abrir o WAV.",
+                    "Could not open the WAV.", "Impossible d’ouvrir le WAV.", "No se pudo abrir el WAV."));
+            });
+    }
+
+    void playAlbumProject(const juce::File& directory, const juce::String& title,
+                          const risco::AlbumTrackRecord& track, int number) {
+        auto candidate = std::make_shared<risco::Song>();
+        const auto file = directory.getChildFile(juce::String::fromUTF8(track.projectFile.c_str()));
+        juce::MemoryBlock bytes;
+        if (track.projectFile.empty() || file.getSize() <= 0 || file.getSize() > 4 * 1024 * 1024 ||
+            !file.loadFileAsData(bytes)) {
+            showGeneratedPlaybackError(1, uiText("Projeto da faixa indisponível.", "Track project unavailable.",
+                                               "Projet du morceau indisponible.", "Proyecto de la pieza no disponible."));
+            return;
+        }
+        std::istringstream input(std::string(static_cast<const char*>(bytes.getData()), bytes.getSize()));
+        if (!risco::loadSong(input, *candidate) || candidate->compositionSeed != track.plan.seed) {
+            showGeneratedPlaybackError(1, uiText("Projeto da faixa inválido.", "Invalid track project.",
+                                               "Projet du morceau invalide.", "Proyecto de la pieza no válido."));
+            return;
+        }
+        const auto name = title + uiText(" · faixa ", " · track ", " · morceau ", " · pieza ") +
+            juce::String(number).paddedLeft('0', 2);
+        const auto error = startGeneratedPlayback(candidate, GeneratedPlaybackSource::album, name);
+        if (error.isNotEmpty()) showGeneratedPlaybackError(1, error);
+        refreshBackgroundTasks();
+    }
 
     juce::StringArray seedTrackChannelLabels() {
         return {
@@ -7169,21 +7876,130 @@ private:
             }), false);
     }
 
+    static risco::SeedTrackMotif openingTrackMotif(const risco::Song& track) {
+        for (int i = 0; i < track.cellCount; ++i) {
+            const auto& cell = track.bank[static_cast<std::size_t>(i)];
+            if (cell.role != risco::CellRole::melody || cell.formulaEvents.count < 3) continue;
+            const auto motif = risco::seedTrackMotif(cell.formulaEvents);
+            if (motif.count >= 3) return motif;
+        }
+        return {};
+    }
+
+    static double bankMotifNovelty(const risco::Song& track, const risco::Song& song) {
+        const auto candidate = openingTrackMotif(track);
+        if (candidate.count < 3) return 1.0;
+        double nearest = 1.0;
+        bool compared = false;
+        for (int i = 0; i < song.cellCount; ++i) {
+            const auto& cell = song.bank[static_cast<std::size_t>(i)];
+            if (cell.role != risco::CellRole::melody || cell.formulaEvents.count < 3) continue;
+            const auto reference = risco::seedTrackMotif(cell.formulaEvents);
+            if (reference.count < 3) continue;
+            const int pairs = std::min(candidate.count, reference.count) - 1;
+            double distance = 0.0;
+            for (int note = 1; note <= pairs; ++note) {
+                const auto& a0 = candidate.notes[static_cast<std::size_t>(note - 1)];
+                const auto& a1 = candidate.notes[static_cast<std::size_t>(note)];
+                const auto& b0 = reference.notes[static_cast<std::size_t>(note - 1)];
+                const auto& b1 = reference.notes[static_cast<std::size_t>(note)];
+                distance += std::min(1.0, std::abs((a1.tick - a0.tick) - (b1.tick - b0.tick)) / 4.0);
+                distance += std::min(1.0, std::abs((a1.semitones - a0.semitones) -
+                                                   (b1.semitones - b0.semitones)) / 12.0);
+            }
+            const int countDifference = std::abs(candidate.count - reference.count);
+            distance += 0.25 * std::min(1.0, countDifference / 3.0);
+            distance /= 2.25 * pairs;
+            nearest = compared ? std::min(nearest, distance) : distance;
+            compared = true;
+        }
+        return compared ? nearest : 1.0;
+    }
+
     void showSeedTrackProposal(std::uint64_t seed, const juce::String& choices,
                                const risco::SeedTrackOptions& options,
-                               SeedTrackProposal previous, SeedTrackProposal previousAlternate) {
-        auto generationOptions = options;
-        generationOptions.motifReturnStem = risco::alternateMotifStem(seed, options.motifStem);
-        auto candidate = std::make_shared<risco::Song>();
-        if (!risco::generateSeedTrack(seed, generationOptions, *candidate)) {
-            const auto error = uiText("Não foi possível gerar a faixa.", "Could not generate the track.",
-                                      "Impossible de générer le morceau.", "No se pudo generar la pieza.");
-            if (previous.song)
-                reviewSeedTrack(std::move(previous), choices, std::move(previousAlternate), error);
-            status.setText(error, juce::dontSendNotification);
-            return;
+                               SeedTrackProposal previous, SeedTrackProposal previousAlternate,
+                               bool preferNovelty = false, bool gatherRepertoire = false) {
+        refreshBackgroundTasks();
+        if (trackJob) return;
+        auto session = std::make_shared<const risco::Song>(song);
+        std::shared_ptr<const TrackRepertoire> repertoire;
+        if (gatherRepertoire) {
+            const auto catalogEnd = catalogCandidates.begin() +
+                std::min<std::size_t>(catalogCandidates.size(), 1024);
+            repertoire = std::make_shared<TrackRepertoire>(TrackRepertoire{
+                libraryIndex, formulaLibrary, {catalogCandidates.begin(), catalogEnd},
+                static_cast<risco::FormulaScalePreset>(std::clamp(formulaScaleSelect.getSelectedId() - 1, 0, 26)),
+                std::clamp(formulaTonicSelect.getSelectedId() - 1, 0, 11)});
         }
-        reviewSeedTrack({std::move(candidate), generationOptions}, choices, std::move(previous));
+        workingTrack = std::make_shared<PendingTrack>(PendingTrack{std::move(previous),
+            std::move(previousAlternate), choices, {}});
+        const auto reading = uiText("Lendo repertório", "Reading source material", "Lecture du répertoire", "Leyendo repertorio");
+        const auto composing = uiText("Compondo · versão ", "Composing · version ", "Composition · version ", "Componiendo · versión ");
+        const auto sourceLabel = uiText(" · repertório ", " · source material ", " · répertoire ", " · repertorio ");
+        const auto ready = uiText("Disponível para escuta e revisão.", "Ready to play and review.",
+                                  "Disponible à l’écoute et à la révision.", "Lista para escuchar y revisar.");
+        const auto error = uiText("Não foi possível gerar a faixa.", "Could not generate the track.",
+                                  "Impossible de générer le morceau.", "No se pudo generar la pieza.");
+        trackJob = std::make_unique<FunctionBackgroundJob>("Risco full track",
+            [seed, generationOptions = risco::SeedTrackOptions(options), preferNovelty,
+             session = std::move(session), repertoire = std::move(repertoire), output = workingTrack,
+             reading, composing, sourceLabel, ready, error](BackgroundJob& job) mutable {
+                const double preparation = repertoire ? 0.30 : 0.0;
+                if (repertoire) {
+                    job.setStatusMessage(reading);
+                    const auto borrowed = collectTrackSourceMaterials(seed, *session, *repertoire,
+                        [&](int scanned, int total) {
+                            job.setProgress(preparation * scanned / total);
+                            return !job.threadShouldExit();
+                        });
+                    generationOptions.borrowedMotifCount = static_cast<int>(borrowed.size());
+                    for (int i = 0; i < generationOptions.borrowedMotifCount; ++i) {
+                        const auto& item = borrowed[static_cast<std::size_t>(i)];
+                        generationOptions.borrowedMotifs[static_cast<std::size_t>(i)] = item.motif;
+                        generationOptions.borrowedFingerprints[static_cast<std::size_t>(i)] = item.fingerprint;
+                        if (i > 0) generationOptions.borrowedProvenance += " || ";
+                        generationOptions.borrowedProvenance += item.provenance;
+                    }
+                    if (!borrowed.empty()) output->choices += sourceLabel + juce::String(borrowed.size());
+                }
+                SeedTrackProposal best;
+                double bestNovelty = 0.0;
+                const int attempts = preferNovelty && session->cellCount > 0 ? 6 : 1;
+                for (int attempt = 0; attempt < attempts && !job.threadShouldExit(); ++attempt) {
+                    auto trialSeed = attempt == 0 ? seed : risco::formulaSeedFromText(
+                        std::to_string(seed) + ":bank-variation:" + std::to_string(attempt));
+                    if (trialSeed == 0) trialSeed = 1;
+                    auto trial = std::make_shared<risco::Song>();
+                    auto trialOptions = generationOptions;
+                    trialOptions.motifReturnStem = risco::alternateMotifStem(trialSeed, generationOptions.motifStem);
+                    job.setStatusMessage(composing + juce::String(attempt + 1));
+                    const bool generated = risco::generateSeedTrack(trialSeed, trialOptions, *trial,
+                        [&](int blocks, int total) {
+                            job.setProgress(preparation + (1.0 - preparation) *
+                                (attempt + double(blocks) / total) / attempts);
+                            return !job.threadShouldExit();
+                        });
+                    if (!generated) {
+                        if (attempt == 0) break;
+                        continue;
+                    }
+                    const double novelty = attempts > 1 ? bankMotifNovelty(*trial, *session) : 1.0;
+                    if (!best.song || novelty > bestNovelty) {
+                        best = {std::move(trial), std::move(trialOptions)};
+                        bestNovelty = novelty;
+                    }
+                    if (bestNovelty >= 0.72) break;
+                }
+                if (job.threadShouldExit()) job.finish(BackgroundJob::State::cancelled, {});
+                else if (!best.song) job.finish(BackgroundJob::State::failed, error);
+                else {
+                    output->alternate = std::move(output->take);
+                    output->take = std::move(best);
+                    job.finish(BackgroundJob::State::ready, ready);
+                }
+            });
+        beginBackgroundTask(*trackJob, 0);
     }
 
     void reviewSeedTrack(SeedTrackProposal take, const juce::String& choices,
@@ -7313,31 +8129,14 @@ private:
             juce::MessageBoxIconType::QuestionIcon, this);
         seedTrackReviewDialog->addButton(uiText("Ouvir prévia", "Play preview", "Écouter l’aperçu", "Oír vista previa"), 0);
         seedTrackReviewDialog->getButton(0)->onClick = [this, candidate] {
-            if (seedTrackPreviewPlaying.load(std::memory_order_relaxed)) {
-                const juce::ScopedLock lock(deviceManager.getAudioCallbackLock());
-                seedTrackPreview->frame = seedTrackPreview->endFrame;
-                seedTrackPreviewPlaying.store(false, std::memory_order_relaxed);
+            if (seedTrackPreview && seedTrackPreview->song == candidate &&
+                seedTrackPreviewPlaying.load(std::memory_order_relaxed)) {
+                stopGeneratedPlayback();
                 return;
             }
-            auto* device = deviceManager.getCurrentAudioDevice();
-            const double rate = device != nullptr && device->isPlaying() ? device->getCurrentSampleRate() : 0.0;
-            if (!std::isfinite(rate) || rate <= 0.0) {
-                seedTrackReviewDialog->setMessage(utf8("Prévia indisponível. Nenhuma saída de áudio ativa."));
-                return;
-            }
-            auto playback = std::unique_ptr<risco::SongPlayback>(
-                new risco::SongPlayback(risco::prepareSongPlayback(*candidate)));
-            if (playback->count == 0 || !risco::SongRender::validDuration(playback->end)) {
-                seedTrackReviewDialog->setMessage(utf8("Não foi possível preparar a prévia desta faixa."));
-                return;
-            }
-            auto prepared = std::make_unique<SeedTrackPreview>(candidate, std::move(playback), rate);
-            {
-                // JUCE already holds this lock while dispatching the audio callback.
-                const juce::ScopedLock lock(deviceManager.getAudioCallbackLock());
-                seedTrackPreview.swap(prepared);
-                seedTrackPreviewPlaying.store(true, std::memory_order_relaxed);
-            }
+            const auto title = uiText("faixa gerada", "generated track", "morceau généré", "pieza generada");
+            const auto error = startGeneratedPlayback(candidate, GeneratedPlaybackSource::track, title);
+            if (error.isNotEmpty()) seedTrackReviewDialog->setMessage(error);
         };
         seedTrackReviewDialog->addButton(alternate.song
                 ? uiText("Salvar A/B e tocar…", "Save A/B and play…", "Sauver A/B et jouer…", "Guardar A/B y tocar…")
@@ -7348,25 +8147,24 @@ private:
             seedTrackReviewDialog->addButton(uiText("Trocar A/B", "Swap A/B", "Basculer A/B", "Cambiar A/B"), 3);
         if (options.arrangeByParts)
             seedTrackReviewDialog->addButton(uiText("Editar partes…", "Edit parts…", "Modifier les sections…", "Editar secciones…"), 4);
-        seedTrackReviewDialog->addButton(uiText("Cancelar", "Cancel", "Annuler", "Cancelar"), 0,
+        seedTrackReviewDialog->addButton(uiText("Fechar", "Close", "Fermer", "Cerrar"), 0,
             juce::KeyPress(juce::KeyPress::escapeKey));
         juce::Component::SafePointer<MainComponent> safeThis(this);
         seedTrackReviewDialog->enterModalState(true, juce::ModalCallbackFunction::create(
             [safeThis, take = std::move(take), choices,
              alternate = std::move(alternate)](int choice) {
                 if (!safeThis) return;
-                std::unique_ptr<SeedTrackPreview> finished;
-                {
-                    const juce::ScopedLock lock(safeThis->deviceManager.getAudioCallbackLock());
-                    finished.swap(safeThis->seedTrackPreview);
-                    safeThis->seedTrackPreviewPlaying.store(false, std::memory_order_relaxed);
-                }
+                if (safeThis->generatedPlaybackSource == GeneratedPlaybackSource::track)
+                    safeThis->stopGeneratedPlayback();
                 safeThis->seedTrackReviewDialog.reset();
-                finished.reset();
                 const auto candidate = take.song;
                 if (choice == 2) {
-                    const auto seed = freshSeedTrackSeed(take.options.materialSeed, candidate->compositionSeed);
-                    safeThis->showSeedTrackProposal(seed, choices, take.options, take, std::move(alternate));
+                    auto seed = freshSeedTrackSeed(take.options.materialSeed ^ take.options.contextFingerprint,
+                                                   candidate->compositionSeed);
+                    seed = risco::formulaSeedFromText(std::to_string(seed) + ":" +
+                        std::to_string(take.options.contextFingerprint));
+                    if (seed == 0) seed = 1;
+                    safeThis->showSeedTrackProposal(seed, choices, take.options, take, std::move(alternate), true);
                     return;
                 }
                 if (choice == 3 && alternate.song) {
@@ -7377,10 +8175,9 @@ private:
                     safeThis->openSeedTrackPartEditor(choices, take, std::move(alternate), 1);
                     return;
                 }
-                if (choice != 1) {
-                    safeThis->showActivity(utf8("Proposta de faixa descartada"));
-                    return;
-                }
+                safeThis->pendingTrack = std::make_shared<PendingTrack>(PendingTrack{take, alternate, choices, {}});
+                safeThis->refreshBackgroundTasks();
+                if (choice != 1) return;
                 const auto initial = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
                     .getChildFile("risco-seed-" + juce::String(candidate->compositionSeed) + ".risco");
                 safeThis->fileChooser = std::make_unique<juce::FileChooser>(
@@ -7426,6 +8223,9 @@ private:
                             return;
                         }
                         if (safeThis->loadFromFile(file)) {
+                            if (safeThis->pendingTrack && safeThis->pendingTrack->take.song == candidate)
+                                safeThis->pendingTrack.reset();
+                            safeThis->refreshBackgroundTasks();
                             if (!safeThis->playArrangement()) return;
                             safeThis->showActivity(utf8("Faixa salva · ") + file.getFileName());
                         }
@@ -8103,6 +8903,7 @@ private:
         loopMode.setToggleState(false, juce::dontSendNotification);
         active.store(nullptr, std::memory_order_release);
         activeSong.store(nullptr, std::memory_order_release);
+        liveInputPlayback.store(nullptr, std::memory_order_release);
         activeFormula.store(nullptr, std::memory_order_release);
         currentPhraseGenerated = false;
         currentPhraseSeed = 0;
@@ -8550,9 +9351,8 @@ private:
         const auto* baseSequence = active.load(std::memory_order_acquire);
         const bool baseTransportPlaying = playing.load(std::memory_order_acquire) &&
             (baseArrangement != nullptr || baseSequence != nullptr);
-        const bool continuingLiveAudio = baseTransportPlaying ||
-            (playing.load(std::memory_order_acquire) &&
-             liveInputPlayback.load(std::memory_order_acquire) != nullptr);
+        const bool continuingLiveAudio = playing.load(std::memory_order_acquire) &&
+            liveInputPlayback.load(std::memory_order_acquire) != nullptr;
         const auto text = ascii.getText().toStdString();
         inscription.ascii = text;
         const auto sourceInput = activeInput();
@@ -8623,6 +9423,7 @@ private:
         if (source.end <= 0.0) return;
         auto next = std::make_unique<risco::SongPlayback>();
         next->end = source.end;
+        next->baseBpm = plan.bpm;
         next->bitDepth = song.bitDepth == 16 ? 16 : 8;
         next->timbreMode = std::clamp(song.timbreMode, 0, 6);
         next->ayNoisePeriod = std::clamp(song.ayNoisePeriod, 1, 31);
@@ -8631,6 +9432,7 @@ private:
         next->historicalAySettings = {song.historicalAyTexture, song.historicalAyNoisePeriod,
                                       song.historicalAyEnvelope, song.historicalAyEnvelopeRamp};
         const bool generativeRouting = autoRouteButton.getToggleState();
+        const double beatsPerSecond = next->baseBpm / 60.0;
         const auto addLivePlacement = [&](const risco::Sequence& sequence, int stem) {
             if (sequence.count <= 0 || next->count >= int(next->placements.size()) ||
                 stem < 0 || stem >= risco::Song::stemCount) return;
@@ -8640,6 +9442,8 @@ private:
             placement.start = 0.0;
             placement.duration = sequence.end;
             placement.playLength = sequence.end;
+            placement.durationBeats = sequence.end * beatsPerSecond;
+            placement.playLengthBeats = placement.durationBeats;
             placement.repeats = 1;
         };
         if (generativeRouting) {
@@ -8743,13 +9547,13 @@ private:
         directEnabled.store(false, std::memory_order_release);
         directMode.setToggleState(false, juce::dontSendNotification);
         autoMode.setToggleState(false, juce::dontSendNotification);
+        if (resetScan || !continuingLiveAudio)
+            restartLiveInput.store(true, std::memory_order_release);
         liveInputPlayback.store(pointer, std::memory_order_release);
         if (!baseTransportPlaying) previewingCell = false;
         liveDuration.store(pointer->end, std::memory_order_relaxed);
-        liveObservedPlayhead = playheadSeconds.load(std::memory_order_relaxed);
-        liveObservedCycle = baseArrangement != nullptr && pointer->end > 0.0
-            ? static_cast<std::int64_t>(std::floor(liveObservedPlayhead / pointer->end)) : 0;
-        if ((!baseTransportPlaying && resetScan) || !continuingLiveAudio)
+        liveObservedCycle = publishedLiveCycle.load(std::memory_order_relaxed);
+        if (!baseTransportPlaying && (resetScan || !continuingLiveAudio))
             restart.store(true, std::memory_order_release);
         if (!baseTransportPlaying) {
             loopEnabled.store(true, std::memory_order_release);
@@ -8786,31 +9590,25 @@ private:
     void timerCallback() override {
         pruneAudioSnapshots();
         finishLibraryRead();
+        if (formulaBrowser && formulaBrowser->isVisible())
+            formulaBrowser->setAuditionActive(formulaAuditionPlaying.load(std::memory_order_relaxed));
+        if (projectBrowser && projectBrowser->isVisible())
+            projectBrowser->setAuditionActive(isProjectAuditionActive());
         const auto* livePlayback = liveInputPlayback.load(std::memory_order_acquire);
         const bool liveAutoPlaying = livePlayback != nullptr &&
             playing.load(std::memory_order_acquire) && autoRouteButton.getToggleState() &&
-            !currentPhraseGenerated && !seedTrackPreview;
+            !directEnabled.load(std::memory_order_relaxed) && !currentPhraseGenerated && !seedTrackPreview;
+        const auto cycle = publishedLiveCycle.load(std::memory_order_relaxed);
         if (liveAutoPlaying) {
-            const double position = playheadSeconds.load(std::memory_order_relaxed);
-            const double duration = std::max(0.18, liveDuration.load(std::memory_order_relaxed));
-            const bool arrangementActive = activeSong.load(std::memory_order_acquire) != nullptr;
-            const auto cycle = arrangementActive
-                ? static_cast<std::int64_t>(std::floor(std::max(0.0, position) / duration)) : 0;
-            const bool completedCycle = arrangementActive ? cycle > liveObservedCycle
-                : liveObservedPlayhead > position + duration * 0.45;
-            if (completedCycle) {
+            if (cycle != liveObservedCycle) {
                 ++liveCompletedLoops;
                 if (liveCompletedLoops % static_cast<std::uint32_t>(std::max(1, autoEvolutionEveryLoops)) == 0u) {
                     ++liveDerivationIndex;
                     updateLiveDrawing(false);
                 }
             }
-            liveObservedPlayhead = playheadSeconds.load(std::memory_order_relaxed);
-            liveObservedCycle = arrangementActive ? cycle : 0;
-        } else {
-            liveObservedPlayhead = playheadSeconds.load(std::memory_order_relaxed);
-            liveObservedCycle = 0;
         }
+        liveObservedCycle = cycle;
         const auto recoveryNow = juce::Time::getMillisecondCounter();
         if (recoveryNow - lastRecoveryMillis >= 60000u) {
             lastRecoveryMillis = recoveryNow;
@@ -8818,9 +9616,11 @@ private:
         }
         if (recoveryState->notification.exchange(0) == 2)
             status.setText(utf8("Falha na cópia automática. Use Salvar para conservar a música."), juce::dontSendNotification);
+        if (seedTrackPreview && !seedTrackPreviewPlaying.load(std::memory_order_relaxed))
+            stopGeneratedPlayback(true);
         if (seedTrackReviewDialog) {
             auto* button = seedTrackReviewDialog->getButton(0);
-            const auto label = seedTrackPreviewPlaying.load(std::memory_order_relaxed)
+            const auto label = generatedPlaybackSource == GeneratedPlaybackSource::track
                 ? uiText("Parar prévia", "Stop preview", "Arrêter l’aperçu", "Detener vista previa")
                 : uiText("Ouvir prévia", "Play preview", "Écouter l’aperçu", "Oír vista previa");
             if (button->getButtonText() != label) button->setButtonText(label);
@@ -8861,8 +9661,7 @@ private:
         }
         refreshToggleDisplays();
         refreshFormulaGridStatus();
-        if (albumRenderJob && albumRenderJob->isThreadRunning())
-            showActivity(albumRenderJob->activityText());
+        refreshBackgroundTasks();
         refreshGenerationStatus();
         repaint();
     }
@@ -8872,8 +9671,167 @@ private:
         refreshActivityLabel();
     }
 
+    void setTaskPanelVisible(bool visible) {
+        taskPanel.setVisible(visible);
+        if (visible) {
+            refreshBackgroundTasks();
+            taskPanel.toFront(false);
+        }
+    }
+
+    void beginBackgroundTask(BackgroundJob& job, int index) {
+        latestTask = index;
+        taskCancelling[static_cast<size_t>(index)] = false;
+        job.begin(uiText("Preparando", "Preparing", "Préparation", "Preparando"),
+                  uiText("Não foi possível iniciar a tarefa.", "Could not start the task.",
+                         "Impossible de démarrer la tâche.", "No se pudo iniciar la tarea."));
+        refreshBackgroundTasks();
+    }
+
+    void actOnBackgroundTask(int index) {
+        const bool requestedReview = index == 0 && pendingTrack;
+        const bool requestedFolder = index == 2 && taskProgress[2].state == BackgroundJob::State::ready;
+        refreshBackgroundTasks();
+        BackgroundJob* jobs[] = {trackJob.get(), albumJob.get(), albumRenderJob.get()};
+        if (auto* job = jobs[index]; job && job->isThreadRunning()) {
+            job->signalThreadShouldExit();
+            taskCancelling[static_cast<size_t>(index)] = true;
+            refreshBackgroundTasks();
+        } else if (requestedReview) {
+            reviewPendingTrack();
+        } else if (requestedFolder) {
+            if (!readyWavDirectory.isDirectory() || !openAlbumOutput(readyWavDirectory))
+                showGeneratedPlaybackError(2, uiText("Não foi possível abrir a pasta dos WAVs.", "Could not open the WAV folder.",
+                    "Impossible d’ouvrir le dossier des WAV.", "No se pudo abrir la carpeta de WAV."));
+        }
+    }
+
+    void reviewPendingTrack() {
+        if (!pendingTrack) return;
+        auto proposal = std::move(pendingTrack);
+        setTaskPanelVisible(false);
+        refreshBackgroundTasks();
+        reviewSeedTrack(std::move(proposal->take), proposal->choices,
+                        std::move(proposal->alternate), proposal->notice);
+    }
+
+    void refreshBackgroundTasks() {
+       #if JUCE_LINUX
+        albumOpeners.erase(std::remove_if(albumOpeners.begin(), albumOpeners.end(),
+            [](const auto& opener) { return !opener->isRunning(); }), albumOpeners.end());
+       #endif
+        using State = BackgroundJob::State;
+        const auto update = [this](auto& job, size_t index) {
+            if (!job) return false;
+            const bool ended = !job->isThreadRunning();
+            taskProgress[index] = job->snapshot();
+            if (ended) {
+                taskCancelling[index] = false;
+                job.reset();
+            }
+            return ended;
+        };
+        if (update(trackJob, 0)) {
+            if (workingTrack->take.song) {
+                workingTrack->notice = taskProgress[0].state == State::ready
+                    ? juce::String() : taskProgress[0].detail;
+                pendingTrack = std::move(workingTrack);
+            } else {
+                workingTrack.reset();
+            }
+        }
+        if (update(albumJob, 1) && taskProgress[1].state == State::ready)
+            readyAlbumDirectory = lastAlbumDirectory;
+        if (update(albumRenderJob, 2) && taskProgress[2].state == State::ready) {
+            readyWavDirectory = lastAlbumDirectory;
+        }
+
+        const bool canReview = pendingTrack != nullptr;
+        if (trackJob)
+            seedTrackButton.setButtonText(uiText("Gerando faixa…", "Generating track…", "Composition…", "Generando pieza…"));
+        else if (canReview)
+            seedTrackButton.setButtonText(uiText("Faixa pronta…", "Track ready…", "Morceau prêt…", "Pieza lista…"));
+        else
+            seedTrackButton.setButtonText(uiText("Faixa completa…", "Full track…", "Morceau complet…", "Pieza completa…"));
+
+        if (latestTask < 0 && !taskPanel.isVisible()) return;
+        const juce::String titles[] = {
+            uiText("Faixa completa", "Full track", "Morceau complet", "Pieza completa"),
+            uiText("Projetos do álbum", "Album projects", "Projets de l’album", "Proyectos del álbum"),
+            uiText("WAVs do álbum", "Album WAVs", "WAV de l’album", "WAV del álbum")};
+
+        int visibleTask = latestTask;
+        if (visibleTask >= 0 && taskProgress[static_cast<size_t>(visibleTask)].state != State::running)
+            for (int i = 0; i < BackgroundTaskPanel::rowCount; ++i)
+                if (taskProgress[static_cast<size_t>(i)].state == State::running) {
+                    visibleTask = i;
+                    break;
+                }
+        for (int i = 0; i < BackgroundTaskPanel::rowCount; ++i) {
+            if (i != visibleTask && !taskPanel.isVisible()) continue;
+            const auto index = static_cast<size_t>(i);
+            const auto& progress = taskProgress[index];
+            juce::String state, action, playbackAction;
+            auto color = juce::Colour(0xff59c6df);
+            switch (progress.state) {
+                case State::idle:
+                    state = uiText("Sem tarefa", "No task", "Aucune tâche", "Sin tarea");
+                    break;
+                case State::running:
+                    state = taskCancelling[index]
+                        ? uiText("Cancelando…", "Cancelling…", "Annulation…", "Cancelando…")
+                        : uiText("Em andamento", "In progress", "En cours", "En curso");
+                    state += " " + juce::String(int(progress.fraction * 100.0)) + "%";
+                    if (!taskCancelling[index])
+                        action = uiText("Cancelar", "Cancel", "Annuler", "Cancelar");
+                    break;
+                case State::ready:
+                    state = uiText("Concluído", "Complete", "Terminé", "Listo") + " 100%";
+                    color = juce::Colour(0xff99c77b);
+                    break;
+                case State::failed:
+                    state = uiText("Falhou", "Failed", "Échec", "Falló");
+                    color = juce::Colour(0xfff58d82);
+                    break;
+                case State::cancelled:
+                    state = uiText("Cancelado", "Cancelled", "Annulé", "Cancelado");
+                    color = juce::Colour(0xffd6b071);
+                    break;
+            }
+            const bool trackPlaying = i == 0 && generatedPlaybackSource == GeneratedPlaybackSource::track;
+            const bool albumPlaying = i == 1 && generatedPlaybackSource == GeneratedPlaybackSource::album;
+            if (i == 0 && canReview) {
+                if (progress.state != State::running)
+                    action = uiText("Revisar", "Review", "Revoir", "Revisar");
+                playbackAction = uiText("Tocar", "Play", "Écouter", "Tocar");
+            }
+            if (i == 1 && progress.state == State::ready && readyAlbumDirectory != juce::File())
+                playbackAction = uiText("Tocar faixa…", "Play track…", "Choisir…", "Tocar pieza…");
+            if (trackPlaying || albumPlaying) {
+                if (progress.state != State::running)
+                    state = uiText("Tocando", "Playing", "Lecture", "Reproduciendo");
+                if (playbackAction.isNotEmpty())
+                    playbackAction = uiText("Parar", "Stop", "Arrêter", "Parar");
+            }
+            if (i == 2 && progress.state == State::ready) {
+                action = uiText("Abrir pasta", "Open folder", "Dossier", "Carpeta");
+                playbackAction = uiText("Abrir WAV…", "Open WAV…", "Ouvrir WAV…", "Abrir WAV…");
+            }
+            const auto summary = titles[i] + utf8(" · ") + state;
+            const auto detail = (trackPlaying || albumPlaying) && progress.state != State::running
+                ? generatedPlaybackTitle : progress.detail;
+            if (i == visibleTask) {
+                taskStatus.setText(summary, juce::dontSendNotification);
+                taskStatus.setColour(juce::Label::textColourId, color);
+                taskStatus.setTooltip(detail);
+            }
+            if (taskPanel.isVisible())
+                taskPanel.setRow(i, summary, detail, progress.fraction, color, action, playbackAction);
+        }
+    }
+
     void refreshActivityLabel() {
-        const auto idle = uiText("Aguardando tarefa", "Waiting for a task", "En attente d’une tâche", "Esperando tarea");
+        const auto idle = uiText("Sessão pronta", "Session ready", "Session prête", "Sesión lista");
         activityStatus.setText(uiText("Atividade · ", "Activity · ", "Activité · ", "Actividad · ")
             + (activityMessage.isEmpty() ? idle : activityMessage), juce::dontSendNotification);
     }
@@ -8885,7 +9843,7 @@ private:
         // Reproduções normais têm limite de 64; limpar em 33 evita que o
         // limite de sessão seja alcançado antes da coleta do timer.
         risco::pruneInactiveAudioSnapshots(songSnapshots, activeSong.load(std::memory_order_acquire),
-                                           audioIdle, 32);
+                                           audioIdle, 32, liveInputPlayback.load(std::memory_order_acquire));
     }
 
     void refreshGenerationStatus() {
@@ -9096,30 +10054,28 @@ private:
         const bool hearsNotes = isPlaying && !directEnabled.load(std::memory_order_acquire);
         const bool hearsGrid = hearsNotes && activeSong.load(std::memory_order_acquire) != nullptr;
         const bool hearsCell = hearsGrid && previewingCell;
-        const bool hearsInput = hearsNotes && active.load(std::memory_order_acquire) != nullptr;
+        const bool hearsInput = hearsNotes && (active.load(std::memory_order_acquire) != nullptr ||
+            liveInputPlayback.load(std::memory_order_acquire) != nullptr);
         playSongButton.setToggleState(hearsGrid && !hearsCell, juce::dontSendNotification);
         previewCellButton.setToggleState(hearsCell, juce::dontSendNotification);
         play.setToggleState(hearsInput, juce::dontSendNotification);
         setToggleLabel(playSongButton, hearsGrid && !hearsCell,
-            uiText("Música ativa", "Song playing", "Morceau en cours", "Pieza activa"),
-            uiText("Tocar música", "Play song", "Jouer morceau", "Tocar pieza"));
+            uiText("Música ativa", "Playing", "En lecture", "Pieza activa"),
+            uiText("Tocar música", "Play song", "Jouer", "Tocar pieza"));
         setToggleLabel(previewCellButton, hearsCell,
             uiText("Ouvindo célula", "Cell playing", "Cellule en cours", "Célula activa"),
             uiText("Ouvir célula", "Play cell", "Écouter cellule", "Oír célula"));
         setToggleLabel(play, hearsInput,
-            uiText("Ouvindo texto/desenho", "Input playing", "Entrée en cours", "Entrada activa"),
-            uiText("Ouvir texto/desenho", "Play text/drawing", "Écouter texte/dessin", "Oír texto/dibujo"));
+            uiText("Ouvindo entrada", "Input playing", "Entrée en cours", "Entrada activa"),
+            uiText("Ouvir entrada", "Play input", "Écouter l’entrée", "Oír entrada"));
         setToggleLabel(functionMode, functionMode.getToggleState(),
             uiText("Função 8b: ON", "8-bit fn: ON", "Fonct. 8b : ON", "Func. 8b: ON"),
             uiText("Função 8b: OFF", "8-bit fn: OFF", "Fonct. 8b : OFF", "Func. 8b: OFF"));
         setToggleLabel(loopMode, loopMode.getToggleState(), utf8("Loop: ON"), utf8("Loop: OFF"));
-        setToggleLabel(autoMode, autoMode.getToggleState(),
-            uiText("Fórmula auto: ON", "Auto formula: ON", "Formule auto : ON", "Fórmula auto: ON"),
-            uiText("Fórmula auto", "Auto formula", "Formule auto", "Fórmula auto"));
         setToggleLabel(directMode, directMode.getToggleState(),
             uiText("Fórmula dir.: ON", "Direct formula: ON", "Formule dir. : ON", "Fórmula dir.: ON"),
             uiText("Fórmula dir.: OFF", "Play formula", "Écouter formule", "Oír fórmula"));
-        setToggleLabel(recButton, recButton.getToggleState(), utf8("REC ON"), utf8("REC OFF"));
+        setToggleLabel(recButton, recButton.getToggleState(), utf8("● REC"), "REC");
         setToggleLabel(autoPhraseButton, autoPhraseButton.getToggleState(),
             uiText("Frases: ON", "Phrases: ON", "Phrases : ON", "Frases: ON"),
             uiText("Frases auto", "Auto phrases", "Phrases auto", "Frases auto"));
@@ -9151,32 +10107,40 @@ private:
         }
 
         juce::String label;
+        auto hint = uiText("Estado da fórmula", "Formula status", "État de la formule", "Estado de la fórmula");
         juce::Colour colour(0xff526171);
         if (current.empty()) {
-            label = utf8("EDITOR · VAZIO");
+            label = uiText("Editor vazio", "Empty editor", "Éditeur vide", "Editor vacío");
         } else if (placements > 0) {
-            label = uiText("NA GRADE ×", "ON GRID ×", "DANS LA GRILLE ×", "EN CUADRÍCULA ×")
+            label = uiText("Na grade ×", "On grid ×", "Dans la grille ×", "En cuadrícula ×")
                 + juce::String(placements);
             colour = juce::Colour(0xff16776c);
         } else if (inBank) {
-            label = uiText("NO BANCO · INSERIR NA GRADE", "IN BANK · PLACE ON GRID",
-                           "EN BANQUE · PLACER EN GRILLE", "EN BANCO · INSERTAR EN CUADRÍCULA");
+            label = uiText("No banco", "In bank", "En banque", "En banco");
+            hint = uiText("Insira a célula do banco na grade.", "Place the saved cell on the grid.",
+                          "Placez la cellule enregistrée dans la grille.", "Inserte la célula guardada en la cuadrícula.");
             colour = juce::Colour(0xff496bb8);
         } else if (normalizeFormulaText(compiledFormulaExpression) == current) {
-            label = recButton.getToggleState()
+            label = uiText("Compilada", "Compiled", "Compilée", "Compilada");
+            hint = recButton.getToggleState()
                 ? uiText("COMPILADA · REC ON: RECOMPILAR", "COMPILED · REC ON: RECOMPILE", "COMPILÉE · REC ON : RECOMPILER", "COMPILADA · REC ON: RECOMPILAR")
                 : uiText("COMPILADA · ATIVE REC E RECOMPILAR", "COMPILED · ENABLE REC AND RECOMPILE", "COMPILÉE · ACTIVER REC ET RECOMPILER", "COMPILADA · ACTIVE REC Y RECOMPILE");
             colour = juce::Colour(0xff7656bd);
         } else {
-            label = utf8("SÓ NO EDITOR · COMPILAR");
+            label = uiText("A compilar", "Needs compiling", "À compiler", "Por compilar");
         }
         if (formulaGridStatus.getText() != label)
             formulaGridStatus.setText(label, juce::dontSendNotification);
+        if (formulaGridStatus.getTooltip() != hint)
+            formulaGridStatus.setTooltip(hint);
         if (formulaGridStatus.findColour(juce::Label::backgroundColourId) != colour)
             formulaGridStatus.setColour(juce::Label::backgroundColourId, colour);
     }
 
     std::pair<juce::String, juce::Colour> currentAudioIndicator() const {
+        if (formulaAuditionPlaying.load(std::memory_order_relaxed))
+            return {uiText("PRÉ-ESCUTA DO REPOSITÓRIO", "LIBRARY PREVIEW", "APERÇU DE LA BIBLIOTHÈQUE", "VISTA PREVIA DE LA BIBLIOTECA"),
+                    juce::Colour(0xff56b8cf)};
         if (seedTrackPreview)
             return {seedTrackPreviewPlaying.load(std::memory_order_relaxed)
                         ? utf8("TOCANDO PRÉVIA DA FAIXA · seed ") + juce::String(seedTrackPreview->song->compositionSeed)
@@ -9190,6 +10154,9 @@ private:
                     juce::Colour(0xffad84f7)};
         }
 
+        const bool liveInput = liveInputPlayback.load(std::memory_order_acquire) != nullptr;
+        const auto liveKind = textEntryMode ? uiText("TEXTO", "TEXT", "TEXTE", "TEXTO")
+                                            : uiText("DESENHO", "DRAWING", "DESSIN", "DIBUJO");
         if (const auto* playback = activeSong.load(std::memory_order_acquire)) {
             const double seconds = playheadSeconds.load(std::memory_order_relaxed);
             juce::String names;
@@ -9215,6 +10182,13 @@ private:
                 }
                 ++activeCount;
             }
+            if (liveInput) {
+                const auto prefix = previewingCell
+                    ? uiText("PRÉVIA + ", "PREVIEW + ", "APERÇU + ", "VISTA PREVIA + ")
+                    : uiText("GRADE + ", "GRID + ", "GRILLE + ", "CUADRÍCULA + ");
+                return {prefix + liveKind + uiText(" AO VIVO", " LIVE", " EN DIRECT", " EN VIVO") +
+                    (names.isEmpty() ? juce::String() : utf8(" · ") + names), juce::Colour(0xff56d6ad)};
+            }
             if (previewingCell) {
                 const juce::String detail = names.isNotEmpty() ? names : utf8("célula selecionada");
                 return {utf8("TOCANDO PRÉVIA DO BANCO · ") + detail + utf8(" · FORA DA GRADE"),
@@ -9227,17 +10201,12 @@ private:
                     juce::Colour(0xffffbf55)};
         }
 
-        if (active.load(std::memory_order_acquire) != nullptr) {
+        if (liveInput || active.load(std::memory_order_acquire) != nullptr) {
             if (currentPhraseGenerated)
                 return {utf8("TOCANDO AO VIVO · FRASE GENERATIVA · seed ") +
                         juce::String(currentPhraseSeed) + utf8(" · variação ") +
                         juce::String(currentPhraseVariation + 1), juce::Colour(0xff56d6ad)};
-            const auto input = activeInput();
-            const bool hasText = !input.ascii.empty();
-            const bool hasDrawing = input.count > 0;
-            juce::String type = hasText && hasDrawing ? utf8("TEXTO + DESENHO") :
-                                hasText ? utf8("TEXTO") : hasDrawing ? utf8("DESENHO") :
-                                          utf8("ENTRADA AO VIVO");
+            auto type = liveKind;
             if (formulaEnabled.load(std::memory_order_acquire)) type += utf8(" + FUNÇÃO 8 BITS");
             return {utf8("TOCANDO AO VIVO · ") + type + utf8(" · FORA DA GRADE"),
                     juce::Colour(0xff56d6ad)};
@@ -9321,17 +10290,28 @@ private:
     std::array<juce::TextButton, risco::Song::stemCount> stemMute, stemSolo;
     std::array<juce::Label, risco::Song::stemCount> stemPanLabel;
     std::array<juce::ComboBox, risco::Song::stemCount> stemRoleSelect;
-    juce::TextButton generateFormulaButton, autoMode;
+    juce::TextButton newSeedButton, generateFormulaButton, autoMode;
     juce::TextButton reuseFormulaButton, importCatalogButton;
     juce::TextButton varyPhraseButton, autoPhraseButton;
     juce::TextButton recButton;
     juce::ComboBox seedSource;
-    juce::ComboBox repositorySelect;
+    juce::TextButton repositoryButton, projectBrowserButton;
+    std::optional<FormulaBrowser::Entry> selectedRepositoryFormula;
+    std::unique_ptr<FormulaBrowser> formulaBrowser;
+    struct FormulaAudition {
+        risco::BytebeatProgram program;
+        std::uint64_t frame = 0, endFrame = 0;
+        std::uint32_t lastTime = std::numeric_limits<std::uint32_t>::max();
+        float sample = 0.0f;
+    };
+    std::unique_ptr<FormulaAudition> formulaAudition;
+    std::atomic<bool> formulaAuditionPlaying{false};
     juce::String bankQuery;
     bool bankFavoritesOnly = false;
     int bankSelectionBeforeMenu = -1;
     std::unique_ptr<juce::AlertWindow> bankSearchDialog;
-    std::unique_ptr<juce::AlertWindow> libraryDialog;
+    std::unique_ptr<ProjectBrowser> projectBrowser;
+    const risco::SongPlayback* projectAudition = nullptr;
     std::unique_ptr<juce::AlertWindow> libraryGroupNameDialog;
     std::shared_ptr<ProjectLibraryResult> libraryResult;
     juce::ThreadPool libraryPool{1};
@@ -9349,7 +10329,7 @@ private:
         juce::TextButton storeCellButton, updateCellButton, placeCellButton, playSongButton;
     AutoSettingsButton autoRouteButton;
     juce::TextButton previewCellButton, seedTrackButton;
-    juce::TextButton saveButton, openButton, removeLastButton, albumMenuButton;
+    juce::TextButton saveButton, openButton, removeLastButton, albumMenuButton, tasksButton;
     juce::TextButton automationEditorButton;
     AutomationEditor automationEditor;
     TemporalGestureEditor gestureEditor;
@@ -9371,15 +10351,15 @@ private:
     std::uint32_t liveCompletedLoops = 0;
     int autoEvolutionStrength = 2;
     int autoEvolutionEveryLoops = 1;
-    double liveObservedPlayhead = 0.0;
-    std::int64_t liveObservedCycle = 0;
+    std::uint64_t liveObservedCycle = 0;
     std::array<int, 4> formulaChordRootChoices{{-1, -1, -1, -1}};
     juce::ComboBox formulaGroupingSelect;
     juce::ComboBox languageSelect;
     juce::TextButton aboutButton, tutorialButton, learnButton;
     HelpOverlay helpOverlay;
     juce::Slider shapeDriveSlider;
-    juce::Label status, activityStatus, generationStatus;
+    juce::Label status, activityStatus, generationStatus, taskStatus;
+    BackgroundTaskPanel taskPanel;
     juce::String activityMessage;
     std::string compiledFormulaExpression;
     juce::Label masterLabel, bpmLabel, shapeDriveLabel;
@@ -9387,6 +10367,10 @@ private:
     std::vector<std::unique_ptr<risco::Sequence>> snapshots;
     std::vector<std::unique_ptr<risco::SongPlayback>> songSnapshots;
     std::atomic<const risco::SongPlayback*> liveInputPlayback{nullptr};
+    std::atomic<bool> restartLiveInput{false};
+    std::atomic<std::uint64_t> publishedLiveCycle{0};
+    double livePlaybackPosition = 0.0;
+    std::uint64_t livePlaybackCycle = 0;
     std::vector<std::unique_ptr<risco::BytebeatProgram>> formulaSnapshots;
     std::vector<CompositionVersion> compositionVersions;
     int activeCompositionVersion = -1;
@@ -9408,16 +10392,26 @@ private:
     };
     std::unique_ptr<SeedTrackPreview> seedTrackPreview;
     std::atomic<bool> seedTrackPreviewPlaying{false};
+    GeneratedPlaybackSource generatedPlaybackSource = GeneratedPlaybackSource::none;
+    juce::String generatedPlaybackTitle;
     std::unique_ptr<juce::AlertWindow> albumDialog, albumReviewDialog;
     std::unique_ptr<risco::AlbumManifest> pendingAlbumManifest;
     std::unique_ptr<juce::FileChooser> fileChooser;
     std::unique_ptr<SongExport> exportJob;
     std::unique_ptr<AlbumGenerationJob> albumJob;
     std::unique_ptr<AlbumRenderJob> albumRenderJob;
+    std::unique_ptr<FunctionBackgroundJob> trackJob;
+    std::shared_ptr<PendingTrack> workingTrack, pendingTrack;
+    std::array<BackgroundJob::Progress, BackgroundTaskPanel::rowCount> taskProgress;
+    std::array<bool, BackgroundTaskPanel::rowCount> taskCancelling{};
+    int latestTask = -1;
     int exportBitDepth = 16;
     bool exportPreMaster = false;
     juce::File currentFile;
-    juce::File lastAlbumDirectory;
+    juce::File lastAlbumDirectory, readyAlbumDirectory, readyWavDirectory;
+   #if JUCE_LINUX
+    std::vector<std::unique_ptr<juce::ChildProcess>> albumOpeners;
+   #endif
     std::shared_ptr<RecoveryState> recoveryState = std::make_shared<RecoveryState>();
     juce::ThreadPool recoveryPool{1};
     bool recoveryPending = recoveryFile().existsAsFile();

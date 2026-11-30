@@ -148,6 +148,7 @@ AlbumRenderQueueResult runAlbumRenderQueue(
         const auto wavFile = directory.getChildFile(wavName);
         if (record.state == AlbumTrackState::rendered && validAlbumWav24(wavFile, record.renderedSeconds)) {
             ++finished;
+            if (progress) progress(double(finished) / manifest.count);
             continue;
         }
         if (status) status(std::string(text(language, "Renderizando faixa ", "Rendering track ", "Rendu du morceau ", "Renderizando pieza ")) + std::to_string(index + 1) + "/" +
@@ -177,6 +178,7 @@ AlbumRenderQueueResult runAlbumRenderQueue(
         std::to_string(manifest.count) + " · PCM24/48 kHz · " +
         manifestFile.getFullPathName().toStdString();
     if (progress) progress(1.0);
+    result.success = true;
     return result;
 }
 

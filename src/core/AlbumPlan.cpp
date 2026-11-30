@@ -15,7 +15,7 @@ std::uint64_t mix(std::uint64_t value) noexcept {
     return value ^ (value >> 31);
 }
 
-SeedTrackOptions trackOptions(const AlbumTrackPlan& track) {
+SeedTrackOptions trackOptions(const AlbumTrackPlan& track) noexcept {
     SeedTrackOptions options{track.bpm, track.durationBars, track.form, track.surprise, track.pulse, track.palette};
     options.arrangeByParts = track.arrangeByParts;
     options.material = track.source.material;
@@ -202,12 +202,7 @@ double albumTrackDurationSeconds(const AlbumTrackPlan& track) noexcept {
     const int beats = track.generatorVersion >= 3
         ? seedTrackSeedPresetV3(track.seed).beatsPerBar : 4;
     if (track.generatorVersion >= 8 && track.arrangeByParts) {
-        SeedTrackOptions options;
-        options.bpm = track.bpm;
-        options.surprise = track.surprise;
-        options.arrangeByParts = true;
-        options.generatorVersion = track.generatorVersion;
-        const auto parts = seedTrackParts(track.seed, options);
+        const auto parts = seedTrackParts(track.seed, trackOptions(track));
         double seconds = 0.0;
         for (const auto& part : parts) {
             const int bars = std::max(0, part.endBlock - part.firstBlock) * 4;
@@ -219,11 +214,12 @@ double albumTrackDurationSeconds(const AlbumTrackPlan& track) noexcept {
     return track.durationBars * double(beats) * 60.0 / track.bpm;
 }
 
-bool generateAlbumTrack(const AlbumPlan& plan, int trackIndex, Song& destination) {
+bool generateAlbumTrack(const AlbumPlan& plan, int trackIndex, Song& destination,
+                        const SeedTrackProgress& progress) {
     if (plan.count < 2 || plan.count > AlbumPlan::maxTracks ||
         trackIndex < 0 || trackIndex >= plan.count) return false;
     const auto& track = plan.tracks[static_cast<size_t>(trackIndex)];
-    return generateSeedTrack(track.seed, trackOptions(track), destination);
+    return generateSeedTrack(track.seed, trackOptions(track), destination, progress);
 }
 
 bool albumTrackMatchesProject(const AlbumTrackPlan& track, const Song& song) {

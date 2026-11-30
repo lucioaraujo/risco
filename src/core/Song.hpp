@@ -6,6 +6,7 @@
 #include "FormulaScaleMachine.hpp"
 #include "StemAutomation.hpp"
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -18,6 +19,11 @@ struct FormulaOrigin {
     std::uint32_t parentA = 0;
     std::uint32_t parentB = 0;
     std::string license;
+
+    std::size_t sourceByteLimit() const noexcept {
+        // V17 stores the complete track recipe, including borrowed motifs and part edits.
+        return sourceId == "risco.track.seed.v17" ? 512u : 256u;
+    }
 };
 
 struct TempoChange {
