@@ -69,7 +69,8 @@ private:
 
     juce::String completedFiles() const {
         return selectedStem == -2
-            ? " Arquivos concluídos: " + juce::String(finishedFiles) + "/3."
+            ? " Arquivos concluídos: " + juce::String(finishedFiles) + "/" +
+                  juce::String(risco::Song::stemCount) + "."
             : juce::String();
     }
 
