@@ -22,7 +22,7 @@ public:
     void run() override {
         render();
         if (threadShouldExit()) {
-            finish(State::cancelled, "Exportação cancelada." + completedFiles());
+            finish(State::cancelled, juce::String::fromUTF8("Exportação cancelada.") + completedFiles());
         } else if (succeeded) {
             finish(State::ready, result);
         } else {
@@ -35,7 +35,7 @@ private:
         auto playback = std::make_unique<risco::SongPlayback>(risco::prepareSongPlayback(*song));
         if (threadShouldExit()) return;
         if (playback->count == 0 || !risco::SongRender::validDuration(playback->end)) {
-            result = "A grade deve conter ate 10 minutos de musica.";
+            result = juce::String::fromUTF8("A grade deve conter até 10 minutos de música.");
             return;
         }
         const int tasks = selectedStem == -2 ? risco::Song::stemCount : 1;
@@ -43,13 +43,13 @@ private:
         constexpr juce::int64 reserve = 5000000000LL;
         const auto freeBytes = file.getParentDirectory().getBytesFreeOnVolume();
         if (freeBytes < estimated + reserve) {
-            result = "Espaco insuficiente: mantenha 5 GB livres alem do WAV/lote. Escolha outro volume.";
+            result = juce::String::fromUTF8("Espaço insuficiente. Mantenha 5 GB livres além do WAV ou escolha outro volume.");
             return;
         }
         if (tasks > 1) {
             for (int s = 0; s < tasks; ++s) {
                 if (stemFile(s).exists()) {
-                    result = "Arquivo ja existe; escolha outro nome-base: " + stemFile(s).getFullPathName();
+                    result = juce::String::fromUTF8("Arquivo já existe. Escolha outro nome base: ") + stemFile(s).getFullPathName();
                     return;
                 }
             }
@@ -69,7 +69,7 @@ private:
 
     juce::String completedFiles() const {
         return selectedStem == -2
-            ? " Arquivos concluídos: " + juce::String(finishedFiles) + "/" +
+            ? juce::String::fromUTF8(" Arquivos concluídos: ") + juce::String(finishedFiles) + "/" +
                   juce::String(risco::Song::stemCount) + "."
             : juce::String();
     }
@@ -82,7 +82,10 @@ private:
                     int stem, int task, int tasks) {
         juce::TemporaryFile temporary(target);
         auto stream = temporary.getFile().createOutputStream();
-        if (!stream || !stream->openedOk()) { result = "Nao foi possivel criar o WAV."; return false; }
+        if (!stream || !stream->openedOk()) {
+            result = juce::String::fromUTF8("Não foi possível criar o WAV.");
+            return false;
+        }
         constexpr int rate = 48000;
         const auto bytesPerFrame = static_cast<std::uint32_t>(2 * bitDepth / 8);
         const auto frames = static_cast<std::uint32_t>((playback.end + risco::SongRender::tailSecondsFor(*song)) * rate);
@@ -105,7 +108,10 @@ private:
         for (std::uint32_t i = 0; i < frames + latency; ++i) {
             if (i % 256 == 0) {
                 if (threadShouldExit()) return false;
-                if (juce::Time::getMillisecondCounterHiRes() > deadline) { result = "Limite de 120 segundos de processamento atingido; WAV atual nao publicado."; return false; }
+                if (juce::Time::getMillisecondCounterHiRes() > deadline) {
+                    result = juce::String::fromUTF8("Limite de 120 segundos atingido. O WAV atual não foi salvo.");
+                    return false;
+                }
                 setProgress((task + double(i) / (frames + latency)) / tasks);
             }
             const auto audio = renderer.frame(i);
@@ -140,7 +146,7 @@ private:
         const auto measured = writtenLoudness.readings();
         summaries += "\n" + target.getFileName() + " | I " +
             (measured.integratedBlocks == 0 ? juce::String("-- (<400 ms)") : measured.integratedLufs <= -70 ? juce::String("<=-70") : juce::String(measured.integratedLufs,1)) +
-            " LUFS" + (preMaster ? " (antes do MASTER)" : " (apos MASTER)");
+            " LUFS" + (preMaster ? " (antes do MASTER)" : juce::String::fromUTF8(" (após MASTER)"));
         return true;
     }
     std::unique_ptr<risco::Song> song;
@@ -152,5 +158,5 @@ private:
     bool succeeded = false;
     double deadline = 0;
     juce::String summaries;
-    juce::String result = "Exportacao interrompida.";
+    juce::String result = juce::String::fromUTF8("Exportação interrompida.");
 };
