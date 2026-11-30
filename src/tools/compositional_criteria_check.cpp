@@ -1644,8 +1644,19 @@ int main() {
     tailPlayback->count = 1; tailPlayback->end = 0.1;
     auto& shortPlacement = tailPlayback->placements[0];
     shortPlacement.duration = shortPlacement.playLength = shortPlacement.cell.end = 0.1;
+    shortPlacement.durationBeats = shortPlacement.playLengthBeats = 0.1 * tailSong->bpm / 60.0;
     shortPlacement.cell.count = 1;
     shortPlacement.cell.notes[0] = {0, 0.1, 440, 0.2f};
+    auto quietRender = std::make_unique<risco::SongRender>(*tailSong, *tailPlayback);
+    auto loudRender = std::make_unique<risco::SongRender>(*tailSong, *tailPlayback);
+    double quietEnergy = 0.0, loudEnergy = 0.0;
+    for (std::uint32_t i = 0; i < 12000; ++i) {
+        const auto quiet = quietRender->frame(i, 0.08f);
+        const auto loud = loudRender->frame(i, 0.64f);
+        quietEnergy += quiet.left * quiet.left + quiet.right * quiet.right;
+        loudEnergy += loud.left * loud.left + loud.right * loud.right;
+    }
+    if (quietEnergy <= 0.0 || loudEnergy <= quietEnergy * 2.0) return 319;
     auto dryRender = std::make_unique<risco::SongRender>(*tailSong, *tailPlayback, 0, true);
     tailSong->stemEffect[0] = 5;
     auto echoRender = std::make_unique<risco::SongRender>(*tailSong, *tailPlayback, 0, true);
@@ -2053,6 +2064,7 @@ int main() {
     spatialPlayback->count = 1; spatialPlayback->end = 1;
     auto& spatialPlacement = spatialPlayback->placements[0];
     spatialPlacement.stem = 0; spatialPlacement.duration = spatialPlacement.playLength = 1;
+    spatialPlacement.durationBeats = spatialPlacement.playLengthBeats = spatialPlayback->baseBpm / 60.0;
     spatialPlacement.cell.count = 1; spatialPlacement.cell.end = 1;
     spatialPlacement.cell.notes[0] = {0,1,8000,0.2f};
     auto filterSong = std::make_unique<risco::Song>();

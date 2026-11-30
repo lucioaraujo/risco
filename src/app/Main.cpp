@@ -287,18 +287,16 @@ public:
 
 private:
     void updateBody() {
-        static const juce::String copy[3][4] = {
+        if (topic == 1) {
+            body.setDocument({}, language, topic);
+            return;
+        }
+        static const juce::String copy[2][4] = {
             {
                 utf8("Risco é um instrumento generativo da família RASGO, criado por Lúcio de Araújo. Escrita, desenho, gestos e funções matemáticas entram como matéria para compor e transformar som.\n\nA performance pode guardar funções e desenhos em células, organizá-los na grade e retomá-los ou variá-los. O Bytebeat direto calcula uma expressão a partir do contador contínuo t e trabalha em 8 bits; a seleção 8/16 bits controla a resolução do motor de notas.\n\nO projeto está em desenvolvimento. Consulte TAREFAS.md para o estado e as limitações atuais."),
                 utf8("Risco is a generative instrument from the RASGO family, created by Lúcio de Araújo. Writing, drawing, gestures and mathematical functions become material for composing and transforming sound.\n\nA performance can store functions and drawings in cells, arrange them on the music grid, then recall or vary them. Direct Bytebeat evaluates an expression from the continuous sample counter t and runs at 8 bits; the 8/16-bit selector controls the note engine's audio resolution.\n\nThe project is in development. See TAREFAS.md for current status and limitations."),
                 utf8("Risco est un instrument génératif de la famille RASGO, créé par Lúcio de Araújo. Écriture, dessin, gestes et fonctions mathématiques deviennent une matière pour composer et transformer le son.\n\nLa performance peut conserver fonctions et dessins dans des cellules, les placer dans la grille musicale, puis les rappeler ou les faire varier. Le Bytebeat direct évalue une expression à partir du compteur continu t et fonctionne en 8 bits ; le sélecteur 8/16 bits règle la résolution audio du moteur de notes.\n\nLe projet est en développement. Consultez TAREFAS.md pour connaître son état et ses limites."),
                 utf8("Risco es un instrumento generativo de la familia RASGO, creado por Lúcio de Araújo. La escritura, el dibujo, los gestos y las funciones matemáticas se convierten en materia para componer y transformar sonido.\n\nLa interpretación puede guardar funciones y dibujos en células, organizarlos en la cuadrícula musical y recuperarlos o variarlos. Bytebeat directo evalúa una expresión a partir del contador continuo t y funciona a 8 bits; el selector de 8/16 bits controla la resolución de audio del motor de notas.\n\nEl proyecto está en desarrollo. Consulte TAREFAS.md para conocer su estado y sus límites.")
-            },
-            {
-                utf8("1. No quadro ENTRADA ÚNICA, digite um texto ou desenhe. Use Ouvir entrada para escutar a entrada.\n2. No desenho, arraste até 12 traços. A altura e a inclinação dos pontos orientam as notas; a seed escolhe tonalidade e progressão.\n3. Para levar material à composição, escolha Stem: Melodia, Harmonia, Baixo, Ritmo ou Textura. Dê nome à célula e use Guardar célula. Com AUTO ligado, Inserir célula ou clicar numa área vazia escolhe tempo e canal; o clique define a referência temporal. Desligado, o seletor Stem e o tempo escolhido são manuais. Na escuta ao vivo, AUTO desenvolve as cinco camadas.\n4. Arraste uma célula na horizontal para mudar o tempo e na vertical para trocar de canal. Ajuste duração e repetições; Shift+arraste marca um loop.\n5. Tocar música executa a grade; o marcador âmbar mostra a posição. Início reinicia; REC inclui novas gerações; BPM e MASTER ajustam andamento e volume.\n\nRitmo reúne ataques curtos; Textura reúne camadas sustentadas. Os cinco canais têm volume, pan, mute, solo e efeitos próprios."),
-                utf8("1. In ENTRADA ÚNICA, type text or draw. Use Play input to hear the input.\n2. A drawing can contain up to 12 strokes. Point height and slope guide the notes; its seed selects a key and progression.\n3. To place material in the composition, choose Stem: Melody, Harmony, Bass, Rhythm or Texture. Name the cell and choose Store cell. With AUTO on, Insert cell or clicking an empty grid area chooses time and lane; your click gives the timing reference. When off, Stem and time are manual. In live listening, AUTO develops all five layers.\n4. Drag a cell horizontally to change its time and vertically to move it between channels. Set length and repeats; Shift+drag marks a loop.\n5. Play song runs the grid; the amber marker shows its position. Restart returns to the beginning; REC includes new generations; BPM and MASTER set tempo and volume.\n\nRhythm carries short attacks; Texture carries sustained layers. All five channels have independent volume, pan, mute, solo and effects."),
-                utf8("1. Saisissez un texte ou dessinez dans ENTRADA ÚNICA. Utilisez Écouter l’entrée pour entendre l’entrée.\n2. Un dessin peut contenir jusqu’à 12 traits. La hauteur et l’inclinaison guident les notes ; la seed choisit tonalité et progression.\n3. Pour placer le matériau, choisissez Stem : Mélodie, Harmonie, Basse, Rythme ou Texture. Nommez la cellule et choisissez Guardar célula. Avec AUTO, Inserir célula ou un clic dans une case vide choisit le temps et la piste ; le clic sert de repère temporel. Sans AUTO, Stem et temps restent manuels. En écoute directe, AUTO développe les cinq couches.\n4. Faites glisser une cellule horizontalement pour changer son temps et verticalement pour changer de canal. Réglez durée et répétitions ; Maj+glisser marque une boucle.\n5. Tocar música joue la grille. Rythme porte des attaques courtes ; Texture porte des couches soutenues. Les cinq canaux disposent de volume, pan, mute, solo et effets indépendants."),
-                utf8("1. Escriba texto o dibuje en ENTRADA ÚNICA. Use Oír entrada para escuchar la entrada.\n2. Un dibujo puede tener hasta 12 trazos. La altura y la inclinación guían las notas; la seed elige tonalidad y progresión.\n3. Para poner material en la composición, elija Stem: Melodía, Armonía, Bajo, Ritmo o Textura. Nombre la célula y pulse Guardar célula. Con AUTO activo, Insertar célula o un clic en un área vacía elige tiempo y canal; el clic sirve como referencia temporal. Sin AUTO, Stem y tiempo son manuales. En la escucha en vivo, AUTO desarrolla las cinco capas.\n4. Arrastre una célula horizontalmente para cambiar el tiempo y verticalmente para cambiar de canal. Ajuste duración y repeticiones; Mayús+arrastrar marca un loop.\n5. Tocar música reproduce la cuadrícula. Ritmo lleva ataques cortos; Textura lleva capas sostenidas. Los cinco canales tienen volumen, pan, mute, solo y efectos independientes.")
             },
             {
                 utf8("Bytebeat calcula valores de muestra directamente. t es el contador de muestras: una fórmula relaciona esse tiempo con operadores como +, *, >>, &, | y ^.\n\nExemplo para experimentar:\nt * ((t >> 5) | (t >> 8))\n\nOs deslocamentos agrupam mudanças em escalas temporais diferentes; a combinação cria pulsos, alturas e timbres. Pequenas alterações de constante ou operador podem mudar bastante o resultado.\n\nUma função guardada é também um objeto de composição: pode ser repetida, colocada em outra posição ou recombinada. Derivadas, integrais e sistemas dinâmicos ainda são pesquisa futura no Risco; o editor atual aceita a gramática Bytebeat descrita em README.md."),
@@ -307,13 +305,7 @@ private:
                 utf8("Bytebeat calcula directamente valores de muestra. t es el contador de muestras: una expresión relaciona ese tiempo con operadores como +, *, >>, &, | y ^.\n\nPruebe esta expresión:\nt * ((t >> 5) | (t >> 8))\n\nLos desplazamientos de bits agrupan cambios en distintas escalas temporales; su combinación crea pulsos, alturas y timbres. Un pequeño cambio de constante u operador puede cambiar mucho el resultado.\n\nUna función guardada también es un objeto compositivo: puede repetirse, colocarse en otro lugar o recombinarse. Derivadas, integrales y sistemas dinámicos son investigación futura en Risco; el editor acepta ahora la gramática Bytebeat descrita en README.md.")
             }
         };
-        static const juce::String tutorial[4] = {
-                utf8("FLUXO: DE ONDE VEM O SOM?\n\nTEXTO ou DESENHO ── Ouvir entrada ──> SOM AO VIVO (fora da grade)\n       └── Guardar célula ──> BANCO ── Inserir célula ──> GRADE\n\nTEXTO / DESENHO / NÚMERO ── origem do seed ── Gerar + tocar\n       └──> NOVA FÓRMULA BYTEBEAT ──> som ao vivo\n                    └──> guardada no BANCO + colocada na GRADE\n\nFÓRMULA DIGITADA ── Compilar fórmula ── Ouvir fórmula (ao vivo)\n       ├── Guardar célula ──> BANCO; com REC, também entra na GRADE\n       └── Fórmula → notas ── pré-escuta; Guardar frase ──> célula no BANCO + GRADE\n\nBANCO = materiais guardados nesta música. GRADE = sequência de células que forma a música. Material no banco não toca na música completa até entrar na grade.\n\nPARA COMPOR: comece com uma célula curta; ouça a prévia, coloque-a na grade e ouça a música. Repita ou varie a célula para criar reconhecimento; acrescente outra para resposta ou contraste. Use BPM para mudar o pulso e arraste os blocos para escolher início e duração. Tocar música executa a grade; Salvar grava banco e grade no arquivo da performance. Salvar e Abrir abrem o seletor do sistema: escolha pasta e nome do arquivo; Salvar acrescenta .risco. Não há salvamento automático; use Salvar antes de fechar. O banco da música começa vazio em nova abertura; o repositório de fórmulas é local, persistente e independente. As cores da tela indicam ao vivo, gerar, banco e grade."),
-            utf8("QUICK START\n\nChoose the destination in Stem: Melody, Harmony, Bass, Rhythm or Texture. Type or draw, name the cell, choose Store cell, then click a row in the grid. Drag vertically to change channel and horizontally to change time. Rhythm carries short attacks; Texture carries sustained layers in a full track. All five channels have their own mixer and effects.") ,
-            utf8("PRISE EN MAIN\n\nChoisissez la destination dans Stem : Mélodie, Harmonie, Basse, Rythme ou Texture. Écrivez ou dessinez, nommez la cellule, choisissez Guardar célula puis cliquez sur une ligne de la grille. Glissez verticalement pour changer de canal et horizontalement pour changer le temps. Rythme porte les attaques courtes ; Texture porte les couches soutenues. Les cinq canaux ont leur mixage et leurs effets.") ,
-            utf8("INICIO RÁPIDO\n\nElija el destino en Stem: Melodía, Armonía, Bajo, Ritmo o Textura. Escriba o dibuje, nombre la célula, pulse Guardar célula y haga clic en una fila de la cuadrícula. Arrastre verticalmente para cambiar de canal y horizontalmente para cambiar el tiempo. Ritmo lleva ataques cortos; Textura lleva capas sostenidas. Los cinco canales tienen su propia mezcla y efectos.")
-        };
-        juce::String text = topic == 1 ? tutorial[language] : copy[topic][language];
+        juce::String text = copy[topic == 0 ? 0 : 1][language];
         if (topic == 2) {
             static const char* concepts[] = {
                 "BYTEBEAT — A fórmula calcula amostras diretamente a partir de t. Esse contador avança durante a execução. Operadores como >>, &, | e ^ criam relações entre padrões temporais. A escuta direta usa 8 bits.\n\nFÓRMULA COMO PARTITURA — Fórmula → notas interpreta valores como alturas, durações, acentos e pausas. Escala e Tom escolhem o campo de alturas. Encadear aproxima as oitavas; Cadenciar resolve a última nota na tônica.\n\nBANCO E GRADE — O banco guarda materiais. A grade organiza quando e em qual stem eles tocam. Uma célula no banco só participa da música completa depois de ser inserida na grade.\n\nIDENTIDADE E VARIAÇÃO — A seed torna a geração reproduzível. Variar frase desenvolve uma origem em seções. Guardar cria uma célula; Atualizar modifica todas as ocorrências da célula selecionada, com desfazer/refazer do banco.",
@@ -3114,9 +3106,10 @@ public:
         if (auto* preview = seedTrackPreview.get()) {
             if (std::abs(preview->rateHz - sampleRate) > 0.5) preview->frame = preview->endFrame;
             const bool hadAudio = preview->frame < preview->endFrame;
+            const float master = masterGain.load(std::memory_order_relaxed);
             for (int i = 0; i < info.numSamples; ++i) {
                 const auto sample = preview->frame < preview->endFrame
-                    ? preview->renderer.frame(preview->frame++) : risco::OutputStage::Stereo{};
+                    ? preview->renderer.frame(preview->frame++, master) : risco::OutputStage::Stereo{};
                 writeSample(i, sample);
             }
             seedTrackPreviewPlaying.store(preview->frame < preview->endFrame, std::memory_order_relaxed);
@@ -7630,7 +7623,7 @@ private:
         if (albumOpeners.size() >= 4) return false;
         auto opener = std::make_unique<juce::ChildProcess>();
         if (!opener->start(juce::StringArray{"xdg-open", file.getFullPathName()}, 0)) return false;
-        albumOpeners.push_back(std::move(opener));
+        albumOpeners.push_back({std::move(opener), file});
         return true;
        #else
         return file.startAsProcess();
@@ -8892,6 +8885,8 @@ private:
             restoredVersions = compositionVersions;
             savedActiveVersion = activeCompositionVersion;
         }
+        stopGeneratedPlayback();
+        stopFormulaAudition();
         playing.store(false, std::memory_order_release);
         previewingCell = false;
         directEnabled.store(false, std::memory_order_release);
@@ -9717,8 +9712,21 @@ private:
 
     void refreshBackgroundTasks() {
        #if JUCE_LINUX
-        albumOpeners.erase(std::remove_if(albumOpeners.begin(), albumOpeners.end(),
-            [](const auto& opener) { return !opener->isRunning(); }), albumOpeners.end());
+        for (auto opener = albumOpeners.begin(); opener != albumOpeners.end();) {
+            if (opener->process->isRunning()) {
+                ++opener;
+                continue;
+            }
+            const int exitCode = opener->process->getExitCode();
+            if (exitCode != 0) {
+                const auto filename = opener->target.getFileName();
+                showGeneratedPlaybackError(2, uiText(
+                    "Não foi possível abrir ", "Could not open ", "Impossible d’ouvrir ", "No se pudo abrir ") +
+                    filename + uiText(" no aplicativo do sistema.", " with the system application.",
+                                      " avec l’application système.", " con la aplicación del sistema."));
+            }
+            opener = albumOpeners.erase(opener);
+        }
        #endif
         using State = BackgroundJob::State;
         const auto update = [this](auto& job, size_t index) {
@@ -10410,7 +10418,11 @@ private:
     juce::File currentFile;
     juce::File lastAlbumDirectory, readyAlbumDirectory, readyWavDirectory;
    #if JUCE_LINUX
-    std::vector<std::unique_ptr<juce::ChildProcess>> albumOpeners;
+    struct AlbumOpener {
+        std::unique_ptr<juce::ChildProcess> process;
+        juce::File target;
+    };
+    std::vector<AlbumOpener> albumOpeners;
    #endif
     std::shared_ptr<RecoveryState> recoveryState = std::make_shared<RecoveryState>();
     juce::ThreadPool recoveryPool{1};
@@ -10516,7 +10528,7 @@ private:
 class RiscoApplication final : public juce::JUCEApplication {
 public:
     const juce::String getApplicationName() override { return "Risco"; }
-    const juce::String getApplicationVersion() override { return "0.1.0-prototype"; }
+    const juce::String getApplicationVersion() override { return RISCO_APP_VERSION; }
     void initialise(const juce::String& arguments) override {
         regularMono = juce::Typeface::createSystemTypefaceFor(
             BinaryData::DejaVuSansMono_ttf, BinaryData::DejaVuSansMono_ttfSize);

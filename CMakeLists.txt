@@ -117,7 +117,8 @@ if(RISCO_BUILD_JUCE_APP)
     target_compile_features(risco_app PRIVATE cxx_std_17)
     target_compile_definitions(risco_app PRIVATE
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
-        JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_REPORT_APP_USAGE=0)
+        JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_REPORT_APP_USAGE=0
+        RISCO_APP_VERSION=\"${PROJECT_VERSION}\")
     if(MSVC)
         target_compile_options(risco_app PRIVATE /utf-8)
     else()

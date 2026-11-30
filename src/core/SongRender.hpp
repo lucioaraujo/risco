@@ -99,6 +99,9 @@ public:
         return static_cast<std::int32_t>(std::lround(std::clamp(value, -1.0f, 1.0f) * 8388607.0));
     }
     OutputStage::Stereo frame(std::uint32_t sample) noexcept {
+        return frame(sample, song.masterGain);
+    }
+    OutputStage::Stereo frame(std::uint32_t sample, float masterGain) noexcept {
         const auto mode = noteWaveMode(playback.timbreMode);
         const bool historical = isHistoricalAyTimbre(playback.timbreMode);
         float left = 0.0f, right = 0.0f;
@@ -140,7 +143,7 @@ public:
             left = shapeSample(std::clamp(left, -1.0f, 1.0f), song.shapeMode, song.shapeDrive);
             right = shapeSample(std::clamp(right, -1.0f, 1.0f), song.shapeMode, song.shapeDrive);
         }
-        return output.process(left, right, song.masterGain);
+        return output.process(left, right, masterGain);
     }
 private:
     const Song& song;
