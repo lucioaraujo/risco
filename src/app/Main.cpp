@@ -1529,7 +1529,7 @@ public:
                         if (choice >= 1600 && choice <= 1607) {
                             constexpr int bitValues[] = {0, 2, 3, 4, 6, 8, 12, 16};
                             song.stemBitcrushBits[index] = bitValues[choice - 1600];
-                            stemEffects[index].setBitcrushBits(song.stemBitcrushBits[index]);
+                            stemBitcrushBitsValue[index].store(song.stemBitcrushBits[index], std::memory_order_release);
                             status.setText(utf8("Bitcrush do stem ") + juce::String(stem + 1) + utf8(" · ") +
                                 (song.stemBitcrushBits[index] == 0 ? utf8("profundidade do preset") : juce::String(song.stemBitcrushBits[index]) + utf8(" bits")), juce::dontSendNotification);
                             return;
@@ -3199,6 +3199,7 @@ public:
                 bitcrushCurves[index].values[p] = stemBitcrushAutoState[index].bits[p].load(std::memory_order_relaxed);
             }
             stemEffects[static_cast<size_t>(stem)].setTempo(renderingBpm.load(std::memory_order_relaxed));
+            stemEffects[index].setBitcrushBits(stemBitcrushBitsValue[index].load(std::memory_order_relaxed));
             stemEffects[static_cast<size_t>(stem)].setReverbMix(stemReverbMixValue[static_cast<size_t>(stem)].load(std::memory_order_relaxed));
             stemEffects[static_cast<size_t>(stem)].setReverbDecay(stemReverbDecayValue[static_cast<size_t>(stem)].load(std::memory_order_relaxed));
         }
@@ -8275,8 +8276,7 @@ private:
                 safeThis->saveCompositionVersion();
                 safeThis->song = *candidate;
                 safeThis->selectedPlacement = -1;
-                safeThis->refreshMeterChoices();
-                safeThis->refreshTimbreChoices();
+                safeThis->syncSongControls(false);
                 safeThis->refreshBank(0, false);
                 safeThis->clearGridUndoHistory();
                 safeThis->refreshPlaybackAfterGridEdit();
@@ -8289,6 +8289,11 @@ private:
         std::ostringstream stream;
         if (!risco::saveSong(stream, value)) return {};
         return stream.str();
+    }
+    int preferredBankIndex() const {
+        for (int i = 0; i < song.cellCount; ++i)
+            if (song.bank[static_cast<size_t>(i)].id == song.preferredTakeId) return i;
+        return 0;
     }
     juce::String uniqueCompositionVersionName(const juce::String& prefix, const juce::String& suffix = {}) const {
         for (int index = 1; index <= 16; ++index) {
@@ -8337,9 +8342,8 @@ private:
         song = compositionVersions[static_cast<size_t>(index)].song;
         activeCompositionVersion = index;
         selectedPlacement = -1;
-        refreshMeterChoices();
-        refreshTimbreChoices();
-        refreshBank(0, false);
+        syncSongControls(false);
+        refreshBank(preferredBankIndex());
         clearGridUndoHistory();
         refreshPlaybackAfterGridEdit();
         status.setText(utf8("Versão retomada: ") + compositionVersions[static_cast<size_t>(index)].name +
@@ -8828,6 +8832,94 @@ private:
         values->setProperty("draft", draft);
         recoveryPool.addJob(new RecoveryJob(std::make_unique<risco::Song>(song), recoveryFile(), recoveryState, context), true);
     }
+    void syncSongControls(bool resetMixerGates) {
+        for (int stem = 0; stem < risco::Song::stemCount; ++stem) {
+            const float pan = song.stemPan[static_cast<size_t>(stem)];
+            stemPan[static_cast<size_t>(stem)].setValue(pan, juce::dontSendNotification);
+            stemPanValue[static_cast<size_t>(stem)].store(pan, std::memory_order_release);
+            stemRoleSelect[static_cast<size_t>(stem)].setSelectedId(
+                int(song.stemRole[static_cast<size_t>(stem)]) + 1, juce::dontSendNotification);
+            const auto text = std::abs(pan) < 0.025f ? juce::String("C") :
+                juce::String(pan < 0.0f ? "L" : "R") +
+                juce::String(int(std::round(std::abs(pan) * 100.0f)));
+            stemPanLabel[static_cast<size_t>(stem)].setText(text, juce::dontSendNotification);
+            const float gain = song.stemGain[static_cast<size_t>(stem)];
+            stemGain[static_cast<size_t>(stem)].setValue(gain, juce::dontSendNotification);
+            stemGainValue[static_cast<size_t>(stem)].store(gain, std::memory_order_release);
+            if (resetMixerGates) {
+                stemMute[static_cast<size_t>(stem)].setToggleState(false, juce::dontSendNotification);
+                stemMuted[static_cast<size_t>(stem)].store(false, std::memory_order_release);
+                stemSolo[static_cast<size_t>(stem)].setToggleState(false, juce::dontSendNotification);
+                stemSoloed[static_cast<size_t>(stem)].store(false, std::memory_order_release);
+            }
+            stemEffectValue[static_cast<size_t>(stem)].store(song.stemEffect[static_cast<size_t>(stem)], std::memory_order_release);
+            stemBitcrushBitsValue[static_cast<size_t>(stem)].store(song.stemBitcrushBits[static_cast<size_t>(stem)], std::memory_order_release);
+            stemFilterCutoffValue[static_cast<size_t>(stem)].store(song.stemFilterCutoff[static_cast<size_t>(stem)], std::memory_order_release);
+            stemReverbMixValue[static_cast<size_t>(stem)].store(song.stemReverbMix[static_cast<size_t>(stem)], std::memory_order_release);
+            stemReverbDecayValue[static_cast<size_t>(stem)].store(song.stemReverbDecay[static_cast<size_t>(stem)], std::memory_order_release);
+            stemDelayMixValue[static_cast<size_t>(stem)].store(song.stemDelayMix[static_cast<size_t>(stem)], std::memory_order_release);
+            stemDelayFeedbackValue[static_cast<size_t>(stem)].store(song.stemDelayFeedback[static_cast<size_t>(stem)], std::memory_order_release);
+            const auto index = static_cast<size_t>(stem);
+            for (size_t p = 0; p < 3; ++p)
+                stemFilterAutoState[index].values[p].store(song.stemFilterAutomation[index].values[p], std::memory_order_release);
+            stemFilterAutoState[index].enabled.store(song.stemFilterAutomation[index].enabled, std::memory_order_release);
+            for (size_t p = 0; p < 3; ++p) {
+                stemDelayAutoState[index].mix[p].store(song.stemDelayMixAutomation[index].values[p], std::memory_order_release);
+                stemDelayAutoState[index].feedback[p].store(song.stemDelayFeedbackAutomation[index].values[p], std::memory_order_release);
+            }
+            stemDelayAutoState[index].mixEnabled.store(song.stemDelayMixAutomation[index].enabled, std::memory_order_release);
+            stemDelayAutoState[index].feedbackEnabled.store(song.stemDelayFeedbackAutomation[index].enabled, std::memory_order_release);
+            for (size_t p = 0; p < 3; ++p)
+                stemReverbAutoState[index].mix[p].store(song.stemReverbMixAutomation[index].values[p], std::memory_order_release);
+            stemReverbAutoState[index].enabled.store(song.stemReverbMixAutomation[index].enabled, std::memory_order_release);
+            for (size_t p = 0; p < 3; ++p)
+                stemReverbAutoState[index].decay[p].store(song.stemReverbDecayAutomation[index].values[p], std::memory_order_release);
+            stemReverbAutoState[index].decayEnabled.store(song.stemReverbDecayAutomation[index].enabled, std::memory_order_release);
+            for (size_t p = 0; p < 3; ++p)
+                stemBitcrushAutoState[index].bits[p].store(song.stemBitcrushAutomation[index].values[p], std::memory_order_release);
+            stemBitcrushAutoState[index].enabled.store(song.stemBitcrushAutomation[index].enabled, std::memory_order_release);
+            for (size_t p = 0; p < 3; ++p) stemAutoState[index].levels[p].store(song.stemAutomation[index].levels[p], std::memory_order_release);
+            stemAutoState[index].enabled.store(song.stemAutomation[index].enabled, std::memory_order_release);
+            for (size_t p = 0; p < 3; ++p) {
+                stemPanAutoState[index].levels[p].store(song.stemPanAutomation[index].levels[p],std::memory_order_release);
+                stemFxAutoState[index].active[p].store(song.stemFxAutomation[index].active[p],std::memory_order_release);
+            }
+            stemPanAutoState[index].enabled.store(song.stemPanAutomation[index].enabled,std::memory_order_release);
+            stemFxAutoState[index].enabled.store(song.stemFxAutomation[index].enabled,std::memory_order_release);
+            stemFx[index].setToggleState(song.stemEffect[index] > 0 || song.stemAutomation[index].enabled ||
+                song.stemPanAutomation[index].enabled || song.stemFxAutomation[index].enabled,juce::dontSendNotification);
+        }
+        bpmSlider.setValue(song.bpm, juce::dontSendNotification);
+        renderingBpm.store(song.bpm, std::memory_order_release);
+        masterSlider.setValue(song.masterGain, juce::dontSendNotification);
+        masterGain.store(song.masterGain, std::memory_order_release);
+        refreshMeterChoices();
+        refreshMetricGroupingOptions();
+        responseModeSelect.setSelectedId(song.interStemResponse + 1, juce::dontSendNotification);
+        bitDepthSelect.setSelectedId(song.bitDepth, juce::dontSendNotification);
+        shapeSelect.setSelectedId(song.shapeMode + 1, juce::dontSendNotification);
+        shapeDriveSlider.setValue(song.shapeDrive, juce::dontSendNotification);
+        refreshTimbreChoices();
+        renderingAyNoisePeriod.store(song.ayNoisePeriod, std::memory_order_release);
+        renderingAyEnvelopeMode.store(song.ayEnvelopeMode, std::memory_order_release);
+        renderingAyEnvelopeRamp.store(song.ayEnvelopeRamp, std::memory_order_release);
+        renderingHistoricalAyTexture.store(song.historicalAyTexture, std::memory_order_release);
+        renderingHistoricalAyNoisePeriod.store(song.historicalAyNoisePeriod, std::memory_order_release);
+        renderingHistoricalAyEnvelope.store(song.historicalAyEnvelope, std::memory_order_release);
+        renderingHistoricalAyEnvelopeRamp.store(song.historicalAyEnvelopeRamp, std::memory_order_release);
+        renderingBits.store(song.bitDepth, std::memory_order_release);
+        renderingTimbre.store(song.timbreMode, std::memory_order_release);
+        renderingShape.store(song.shapeMode, std::memory_order_release);
+        renderingDrive.store(song.shapeDrive, std::memory_order_release);
+        const bool generatedTrack = song.compositionSeedRecipeEnabled &&
+            std::any_of(song.bank.begin(), song.bank.begin() + song.cellCount, [](const risco::Cell& cell) {
+                return risco::isSeedTrackOrigin(cell.formulaOrigin);
+            });
+        if (song.timbreMode > 0 || generatedTrack) {
+            formulaEnabled.store(false, std::memory_order_release);
+            functionMode.setToggleState(false, juce::dontSendNotification);
+        }
+    }
     bool loadFromFile(const juce::File& file, bool recovering = false) {
         constexpr std::int64_t maxSongBytes = 4 * 1024 * 1024;
         if (file.getSize() <= 0 || file.getSize() > maxSongBytes) {
@@ -8924,64 +9016,7 @@ private:
         inputGestureRangeSemitones = 12;
         bankQuery.clear();
         bankFavoritesOnly = false;
-        refreshMeterChoices();
-        refreshMetricGroupingOptions();
         clearGridUndoHistory();
-        for (int stem = 0; stem < risco::Song::stemCount; ++stem) {
-            const float pan = song.stemPan[static_cast<size_t>(stem)];
-            stemPan[static_cast<size_t>(stem)].setValue(pan, juce::dontSendNotification);
-            stemPanValue[static_cast<size_t>(stem)].store(pan, std::memory_order_release);
-            stemRoleSelect[static_cast<size_t>(stem)].setSelectedId(
-                int(song.stemRole[static_cast<size_t>(stem)]) + 1, juce::dontSendNotification);
-            const auto text = std::abs(pan) < 0.025f ? juce::String("C") :
-                juce::String(pan < 0.0f ? "L" : "R") +
-                juce::String(int(std::round(std::abs(pan) * 100.0f)));
-            stemPanLabel[static_cast<size_t>(stem)].setText(text, juce::dontSendNotification);
-            const float gain = song.stemGain[static_cast<size_t>(stem)];
-            stemGain[static_cast<size_t>(stem)].setValue(gain, juce::dontSendNotification);
-            stemGainValue[static_cast<size_t>(stem)].store(gain, std::memory_order_release);
-            stemMute[static_cast<size_t>(stem)].setToggleState(false, juce::dontSendNotification);
-            stemMuted[static_cast<size_t>(stem)].store(false, std::memory_order_release);
-            stemSolo[static_cast<size_t>(stem)].setToggleState(false, juce::dontSendNotification);
-            stemSoloed[static_cast<size_t>(stem)].store(false, std::memory_order_release);
-            stemEffectValue[static_cast<size_t>(stem)].store(song.stemEffect[static_cast<size_t>(stem)], std::memory_order_release);
-            stemEffects[static_cast<size_t>(stem)].setBitcrushBits(song.stemBitcrushBits[static_cast<size_t>(stem)]);
-            stemBitcrushBitsValue[static_cast<size_t>(stem)].store(song.stemBitcrushBits[static_cast<size_t>(stem)], std::memory_order_release);
-            stemFilterCutoffValue[static_cast<size_t>(stem)].store(song.stemFilterCutoff[static_cast<size_t>(stem)], std::memory_order_release);
-            stemReverbMixValue[static_cast<size_t>(stem)].store(song.stemReverbMix[static_cast<size_t>(stem)], std::memory_order_release);
-            stemReverbDecayValue[static_cast<size_t>(stem)].store(song.stemReverbDecay[static_cast<size_t>(stem)], std::memory_order_release);
-            stemDelayMixValue[static_cast<size_t>(stem)].store(song.stemDelayMix[static_cast<size_t>(stem)], std::memory_order_release);
-            stemDelayFeedbackValue[static_cast<size_t>(stem)].store(song.stemDelayFeedback[static_cast<size_t>(stem)], std::memory_order_release);
-            const auto index = static_cast<size_t>(stem);
-            for (size_t p = 0; p < 3; ++p)
-                stemFilterAutoState[index].values[p].store(song.stemFilterAutomation[index].values[p], std::memory_order_release);
-            stemFilterAutoState[index].enabled.store(song.stemFilterAutomation[index].enabled, std::memory_order_release);
-            for (size_t p = 0; p < 3; ++p) {
-                stemDelayAutoState[index].mix[p].store(song.stemDelayMixAutomation[index].values[p], std::memory_order_release);
-                stemDelayAutoState[index].feedback[p].store(song.stemDelayFeedbackAutomation[index].values[p], std::memory_order_release);
-            }
-            stemDelayAutoState[index].mixEnabled.store(song.stemDelayMixAutomation[index].enabled, std::memory_order_release);
-            stemDelayAutoState[index].feedbackEnabled.store(song.stemDelayFeedbackAutomation[index].enabled, std::memory_order_release);
-            for (size_t p = 0; p < 3; ++p)
-                stemReverbAutoState[index].mix[p].store(song.stemReverbMixAutomation[index].values[p], std::memory_order_release);
-            stemReverbAutoState[index].enabled.store(song.stemReverbMixAutomation[index].enabled, std::memory_order_release);
-            for (size_t p = 0; p < 3; ++p)
-                stemReverbAutoState[index].decay[p].store(song.stemReverbDecayAutomation[index].values[p], std::memory_order_release);
-            stemReverbAutoState[index].decayEnabled.store(song.stemReverbDecayAutomation[index].enabled, std::memory_order_release);
-            for (size_t p = 0; p < 3; ++p)
-                stemBitcrushAutoState[index].bits[p].store(song.stemBitcrushAutomation[index].values[p], std::memory_order_release);
-            stemBitcrushAutoState[index].enabled.store(song.stemBitcrushAutomation[index].enabled, std::memory_order_release);
-            for (size_t p = 0; p < 3; ++p) stemAutoState[index].levels[p].store(song.stemAutomation[index].levels[p], std::memory_order_release);
-            stemAutoState[index].enabled.store(song.stemAutomation[index].enabled, std::memory_order_release);
-            for (size_t p = 0; p < 3; ++p) {
-                stemPanAutoState[index].levels[p].store(song.stemPanAutomation[index].levels[p],std::memory_order_release);
-                stemFxAutoState[index].active[p].store(song.stemFxAutomation[index].active[p],std::memory_order_release);
-            }
-            stemPanAutoState[index].enabled.store(song.stemPanAutomation[index].enabled,std::memory_order_release);
-            stemFxAutoState[index].enabled.store(song.stemFxAutomation[index].enabled,std::memory_order_release);
-            stemFx[index].setToggleState(song.stemEffect[index] > 0 || song.stemAutomation[index].enabled ||
-                song.stemPanAutomation[index].enabled || song.stemFxAutomation[index].enabled,juce::dontSendNotification);
-        }
         pendingStem = 0;
         stemSelect.setSelectedId(1, juce::dontSendNotification);
         loopRangeStartBeat = loopRangeEndBeat = 0.0;
@@ -8990,43 +9025,12 @@ private:
         loopRangeStartSeconds.store(0.0, std::memory_order_release);
         loopRangeEndSeconds.store(0.0, std::memory_order_release);
         selectedPlacement = -1;
-        bpmSlider.setValue(song.bpm, juce::dontSendNotification);
-        renderingBpm.store(song.bpm, std::memory_order_release);
-        masterSlider.setValue(song.masterGain, juce::dontSendNotification);
-        masterGain.store(song.masterGain, std::memory_order_release);
-        refreshMeterChoices();
-        responseModeSelect.setSelectedId(song.interStemResponse + 1, juce::dontSendNotification);
-        bitDepthSelect.setSelectedId(song.bitDepth, juce::dontSendNotification);
-        shapeSelect.setSelectedId(song.shapeMode + 1, juce::dontSendNotification);
-        shapeDriveSlider.setValue(song.shapeDrive, juce::dontSendNotification);
-        refreshTimbreChoices();
-        renderingAyNoisePeriod.store(song.ayNoisePeriod, std::memory_order_release);
-        renderingAyEnvelopeMode.store(song.ayEnvelopeMode, std::memory_order_release);
-        renderingAyEnvelopeRamp.store(song.ayEnvelopeRamp, std::memory_order_release);
-        renderingHistoricalAyTexture.store(song.historicalAyTexture, std::memory_order_release);
-        renderingHistoricalAyNoisePeriod.store(song.historicalAyNoisePeriod, std::memory_order_release);
-        renderingHistoricalAyEnvelope.store(song.historicalAyEnvelope, std::memory_order_release);
-        renderingHistoricalAyEnvelopeRamp.store(song.historicalAyEnvelopeRamp, std::memory_order_release);
-        renderingBits.store(song.bitDepth, std::memory_order_release);
-        renderingTimbre.store(song.timbreMode, std::memory_order_release);
-        renderingShape.store(song.shapeMode, std::memory_order_release);
-        renderingDrive.store(song.shapeDrive, std::memory_order_release);
-        const bool generatedTrack = song.compositionSeedRecipeEnabled &&
-            std::any_of(song.bank.begin(), song.bank.begin() + song.cellCount, [](const risco::Cell& cell) {
-                return risco::isSeedTrackOrigin(cell.formulaOrigin);
-            });
-        if (song.timbreMode > 0 || generatedTrack) {
-            formulaEnabled.store(false, std::memory_order_release);
-            functionMode.setToggleState(false, juce::dontSendNotification);
-        }
+        syncSongControls(true);
         currentFile = recovering ? juce::File() : file;
         if (!recovering) rememberSong(file);
         else recoveryPending = false;
         startBeat.setText("0");
-        int preferredIndex = 0;
-        for (int i = 0; i < song.cellCount; ++i)
-            if (song.bank[static_cast<size_t>(i)].id == song.preferredTakeId) { preferredIndex = i; break; }
-        refreshBank(preferredIndex);
+        refreshBank(preferredBankIndex());
         if (song.preferredTakeId != 0 && currentPhraseGenerated) {
             cellSpan.setSelectedId(currentPhraseVersion == 4 ? 4 : 3,juce::dontSendNotification);
             repetitions.setSelectedId(1,juce::dontSendNotification);
