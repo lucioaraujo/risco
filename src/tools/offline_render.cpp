@@ -27,12 +27,17 @@ void write32(std::ofstream& out, std::uint32_t value) {
     write16(out, std::uint16_t(value & 0xffffu));
     write16(out, std::uint16_t(value >> 16));
 }
+
+int stemIndex(const std::string& mode) {
+    for (int index = 0; index < risco::Song::stemCount; ++index)
+        if (mode == "stem" + std::to_string(index + 1)) return index;
+    return -1;
+}
 }
 
 int main(int argc, char** argv) {
     const auto renderMode = argc > 1 ? std::string(argv[1]) : std::string{};
-    const int selectedStem = renderMode == "stem1" ? 0 : renderMode == "stem2" ? 1 :
-                             renderMode == "stem3" ? 2 : -1;
+    const int selectedStem = stemIndex(renderMode);
     const bool stereo = renderMode == "stereo" || selectedStem >= 0;
     const bool pcm24 = stereo && argc == 5 && std::string(argv[4]) == "pcm24";
     const bool preMaster = stereo && argc == 5 && std::string(argv[4]) == "premaster";
@@ -43,7 +48,8 @@ int main(int argc, char** argv) {
         (stereo && argc != 4 && !pcm24 && !float32)) {
         std::cerr << "usage: risco_offline_render sine|function|chip output.wav [song.risco]\n"
                      "       risco_offline_render direct output.wav [expression]\n"
-                     "       risco_offline_render stereo|stem1|stem2|stem3 output.wav song.risco [pcm24|float32|premaster]\n";
+                     "       risco_offline_render stereo|stem1..stem" << risco::Song::stemCount
+                  << " output.wav song.risco [pcm24|float32|premaster]\n";
         return 2;
     }
     risco::BytebeatProgram directProgram;

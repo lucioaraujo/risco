@@ -174,14 +174,17 @@ flowchart TD
   deslocam a visualização para mostrar a ocorrência adicionada.
 
 Atualização 2026-11-26: a grade tem cinco canais — Melodia, Harmonia, Baixo,
-Ritmo e Textura. A faixa completa gera material próprio para cada um. Ritmo usa
+Pulso e Textura. A faixa completa gera material próprio para cada um. Pulso usa
 ataques curtos; Textura sustenta notas harmônicas. Projetos antigos mantêm os
 três stems que já tinham; a extensão opcional `STEM_EXTRAS` guarda os dois
 canais novos.
 
 O fluxo descreve o comportamento de V33 e as atualizações posteriores. A saída
 do dispositivo é uma mixagem estéreo dos cinco canais; cada stem pode ser
-exportado em WAV separado, inclusive os cinco em lote. Entrada ao vivo não entra
+exportado em WAV separado, inclusive os cinco em lote. No terminal,
+`risco_offline_render stem4 pulso.wav musica.risco` e
+`risco_offline_render stem5 textura.wav musica.risco` isolam os dois últimos
+canais na mesma duração do mix. Entrada ao vivo não entra
 na grade nem é exportada até ser guardada e inserida, mas usa o mixer, pan e FX
 por stem. Ouvir célula usa o stem selecionado ou o bloco selecionado.
 Salvar confirma o banco/grade/parâmetros. A cópia automática separada conserva
