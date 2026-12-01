@@ -72,6 +72,12 @@ flowchart TD
 
 ## Em palavras
 
+- **Com Maestruc**, abra o regente primeiro e escolha **Risco**. Você pode
+  indicar um projeto `.risco` e uma seed decimal na linha de regência.
+  **Tocar** e **Parar** controlam a grade, **BPM** ajusta o andamento e a
+  seed recebida prepara o próximo cálculo de fórmula. O Maestruc recebe a
+  mistura estéreo do Risco e pode ajustar o MASTER, o nível, mute e solo
+  dos cinco canais. A abertura normal do Risco mantém o uso autônomo.
 - **Texto e desenho** produzem som ao vivo e passam pela mixagem dos stems,
   inclusive por cima da música da grade quando ela já está tocando, embora a
   entrada ao vivo ainda não seja uma ocorrência salva na grade. Com **AUTO**, melodia, baixo e

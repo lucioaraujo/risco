@@ -146,6 +146,20 @@ Risco is written in C++17 with JUCE 9.0.3. Its own code is licensed under
 AGPL-3.0-or-later. The audited Ayumi core remains under its MIT license in
 `third_party/ayumi`. See [credits and licenses](CREDITOS_E_LICENCAS.md).
 
+## Playing with Maestruc
+
+Open Maestruc first and launch **Risco** from its instrument list. The session
+can open a `.risco` project, set the decimal seed for the next formula
+generation, play or stop the arrangement, change BPM and adjust the MASTER
+and five stem faders. The sound bridge carries Risco's stereo mix. Mute
+and solo apply to the individual stems.
+Maestruc recordings keep the original take and produce a separate streaming
+master with its usual loudness, true peak and dynamics limits.
+
+The equivalent launch arguments are `--maestruc`, `--seed N` and
+`--abrir /absolute/path/song.risco`. The control channel and sound bridge
+are enabled by `--maestruc`. This requires a build that includes the link.
+
 ## Build
 
 Install CMake 3.22 or newer, a C++17 compiler, Ninja or Make, ALSA, X11,

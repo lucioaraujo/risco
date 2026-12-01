@@ -1,5 +1,20 @@
 # Risco — créditos, proveniência e direitos das fórmulas
 
+## Receptor e ponte do Maestruc
+
+`src/app/MaestrucLink.h` e `src/app/PonteDeSom.h` são cópias do
+repositório [Maestruc](https://github.com/lucioaraujo/maestruc), revisão
+`148fc3c7a1b22c7efad823c7aa714ef3dd6d36c4`, pasta `receptor/`.
+Autoria de Lúcio de Araújo, AGPL-3.0-or-later. SHA-256 das cópias:
+
+- `MaestrucLink.h`: `7cc9164840db981be14b27973fc8773d5930767eb652f25568db5140017c3bc7`
+- `PonteDeSom.h`: `f7de1ae1896dd6bba78662e8638c39a7d5aad736cea74c067fc1f37d5d505c9c`
+
+O adaptador está em `src/app/Main.cpp`. A compilação usa as cópias do Risco
+e o módulo `juce_osc` da mesma árvore JUCE.
+
+## Fórmulas e referências
+
 Atualizado em 2026-11-25. Direção artística, código e estudos iniciais da
 máquina de funções: **Lúcio de Araújo**. O código próprio do Risco e os quatro
 estudos iniciais gerados pela máquina V2 estão sob

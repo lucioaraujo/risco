@@ -19,6 +19,7 @@
 #include "RiscoLogo.hpp"
 #include "DollchanCatalog.hpp"
 #include "SongExport.hpp"
+#include "MaestrucLink.h"
 #include "AudioSnapshotRetention.hpp"
 #include "AlbumGenerationJob.hpp"
 #include "AlbumRenderJob.hpp"
@@ -35,6 +36,7 @@
 #include <charconv>
 #include <cctype>
 #include <cmath>
+#include <csignal>
 #include <cstdlib>
 #include <cstdint>
 #include <functional>
@@ -49,6 +51,8 @@
 #include <vector>
 
 namespace {
+volatile std::sig_atomic_t maestrucCloseRequested = 0;
+void requestMaestrucClose(int) { maestrucCloseRequested = 1; }
 juce::String utf8(const char* text) { return juce::String(juce::CharPointer_UTF8(text)); }
 class AudioReadGuard {
 public:
@@ -1001,8 +1005,11 @@ public:
         int parentIndex = -1;
     };
 
-    MainComponent() {
-        startupSeed = randomSeed();
+    explicit MainComponent(const juce::StringArray& arguments)
+        : maestrucRequested(arguments.contains("--maestruc")) {
+        const int seedOption = arguments.indexOf("--seed");
+        const auto launchSeed = seedOption >= 0 ? decimalSeed(arguments[seedOption + 1]) : std::nullopt;
+        startupSeed = launchSeed.value_or(randomSeed());
         marqueeScrollStartMillis = juce::Time::getMillisecondCounter();
         const auto savedLibraryCatalog = readProjectLibraryCatalog(libraryCatalogFile());
         librarySourcePaths = savedLibraryCatalog.sources;
@@ -1240,6 +1247,7 @@ public:
             const auto value = static_cast<float>(masterSlider.getValue());
             masterGain.store(value, std::memory_order_release);
             song.masterGain = value;
+            maestrucMixerDirty = true;
         };
         bpmLabel.setText("BPM", juce::dontSendNotification);
         bpmLabel.setColour(juce::Label::textColourId, juce::Colour(0xff17283a));
@@ -1322,6 +1330,7 @@ public:
                 const int role = stemRoleSelect[static_cast<size_t>(stem)].getSelectedId() - 1;
                 if (role >= 0 && role <= int(risco::CellRole::texture)) {
                     song.stemRole[static_cast<size_t>(stem)] = static_cast<risco::CellRole>(role);
+                    maestrucMixerDirty = true;
                     if (song.responsePolicy >= 2) refreshPlaybackAfterGridEdit();
                 }
             };
@@ -1720,13 +1729,20 @@ public:
                 const float value = float(stemGain[static_cast<size_t>(stem)].getValue());
                 song.stemGain[static_cast<size_t>(stem)] = value;
                 stemGainValue[static_cast<size_t>(stem)].store(value, std::memory_order_release);
+                maestrucMixerDirty = true;
             };
             mute.setButtonText("M"); mute.setClickingTogglesState(true);
             mute.setTooltip(utf8("Silenciar stem ") + juce::String(stem + 1));
-            mute.onClick = [this, stem] { stemMuted[static_cast<size_t>(stem)].store(stemMute[static_cast<size_t>(stem)].getToggleState()); };
+            mute.onClick = [this, stem] {
+                stemMuted[static_cast<size_t>(stem)].store(stemMute[static_cast<size_t>(stem)].getToggleState());
+                maestrucMixerDirty = true;
+            };
             solo.setButtonText("S"); solo.setClickingTogglesState(true);
             solo.setTooltip(utf8("Solo do stem ") + juce::String(stem + 1));
-            solo.onClick = [this, stem] { stemSoloed[static_cast<size_t>(stem)].store(stemSolo[static_cast<size_t>(stem)].getToggleState()); };
+            solo.onClick = [this, stem] {
+                stemSoloed[static_cast<size_t>(stem)].store(stemSolo[static_cast<size_t>(stem)].getToggleState());
+                maestrucMixerDirty = true;
+            };
             slider.setDoubleClickReturnValue(true, 0.0);
             stemPanValue[static_cast<size_t>(stem)].store(
                 song.stemPan[static_cast<size_t>(stem)], std::memory_order_relaxed);
@@ -2991,6 +3007,16 @@ public:
         if (recoveryPending)
             status.setText(utf8("Há uma cópia automática anterior. Abra Abrir para recuperar ou descartar; ela será preservada até sua escolha."),
                            juce::dontSendNotification);
+        if (seedOption >= 0 && !launchSeed)
+            status.setText(utf8("Use uma seed decimal válida após --seed."), juce::dontSendNotification);
+        if (const int openOption = arguments.indexOf("--abrir"); openOption >= 0) {
+            const auto path = arguments[openOption + 1];
+            juce::String note;
+            if (!juce::File::isAbsolutePath(path) || !openMaestrucProject(juce::File(path), note))
+                status.setText(note.isNotEmpty() ? note : utf8("Use o caminho absoluto de um projeto .risco após --abrir."),
+                               juce::dontSendNotification);
+        }
+        if (maestrucRequested) enableMaestruc();
         startTimerHz(30);
     }
 
@@ -3049,7 +3075,10 @@ public:
         exportJob.reset();
         libraryPool.removeAllJobs(true, 10000);
         recoveryPool.removeAllJobs(true, 10000);
-        shutdownAudio(); setLookAndFeel(nullptr);
+        shutdownAudio();
+        maestrucSoundGate.fecharEsperar();
+        maestrucLink.reset();
+        setLookAndFeel(nullptr);
     }
 
     void prepareToPlay(int, double rate) override {
@@ -3066,8 +3095,9 @@ public:
         outputCorrelation.store(0.0f, std::memory_order_relaxed);
         outputMonoRms.store(0.0f, std::memory_order_relaxed);
         outputClipLatched.store(false, std::memory_order_relaxed);
+        maestrucDeviceRate.store(rate, std::memory_order_release);
     }
-    void releaseResources() override {}
+    void releaseResources() override { maestrucDeviceRate.store(0.0, std::memory_order_release); }
 
     void getNextAudioBlock(const juce::AudioSourceChannelInfo& info) override {
         AudioReadGuard audioRead(audioReaders);
@@ -3085,7 +3115,7 @@ public:
         const auto writeOutput = [this, &writeSample](int i, float left, float right, float master) {
             writeSample(i, outputStage.process(left, right, master));
         };
-        const auto publishOutputMeter = [this](const risco::OutputStage::Meter& meter) {
+        const auto finishAudioBlock = [this, &info](const risco::OutputStage::Meter& meter) {
             outputTruePeak.store(meter.truePeak, std::memory_order_release);
             outputTruePeakHold.store(meter.truePeakHold, std::memory_order_release);
             outputReductionDb.store(meter.reductionDb, std::memory_order_release);
@@ -3099,6 +3129,14 @@ public:
             outputLufsMReady.store(meter.loudness.momentaryReady, std::memory_order_release);
             outputLufsSReady.store(meter.loudness.shortTermReady, std::memory_order_release);
             outputLufsIReady.store(meter.loudness.integratedBlocks > 0, std::memory_order_release);
+            if (maestrucRequested && info.buffer->getNumChannels() > 0) {
+                const float* channels[] = {
+                    info.buffer->getReadPointer(0, info.startSample),
+                    info.buffer->getReadPointer(info.buffer->getNumChannels() > 1 ? 1 : 0, info.startSample)
+                };
+                if (maestrucSoundGate.escrever(channels, 2, info.numSamples))
+                    info.clearActiveBufferRegion();
+            }
         };
         if (auto* audition = formulaAudition.get(); audition && audition->frame < audition->endFrame) {
             const float master = masterGain.load(std::memory_order_relaxed);
@@ -3120,7 +3158,7 @@ public:
             }
             formulaAuditionPlaying.store(audition->frame < audition->endFrame, std::memory_order_relaxed);
             publishedScopeWriteIndex.store(scopeWriteIndex, std::memory_order_release);
-            publishOutputMeter(outputStage.takeMeterWindow());
+            finishAudioBlock(outputStage.takeMeterWindow());
             return;
         }
         if (auto* preview = seedTrackPreview.get()) {
@@ -3134,7 +3172,7 @@ public:
             }
             seedTrackPreviewPlaying.store(preview->frame < preview->endFrame, std::memory_order_relaxed);
             publishedScopeWriteIndex.store(scopeWriteIndex, std::memory_order_release);
-            publishOutputMeter(hadAudio ? preview->renderer.takeMeterWindow() : risco::OutputStage::Meter{});
+            finishAudioBlock(hadAudio ? preview->renderer.takeMeterWindow() : risco::OutputStage::Meter{});
             return;
         }
         const auto* sequence = active.load(std::memory_order_acquire);
@@ -3146,7 +3184,7 @@ public:
             (!direct && sequence == nullptr && arrangement == nullptr && liveArrangement == nullptr)) {
             for (int i = 0; i < info.numSamples; ++i) writeOutput(i, 0.0f, 0.0f, 0.0f);
             publishedScopeWriteIndex.store(scopeWriteIndex, std::memory_order_release);
-            publishOutputMeter(outputStage.takeMeterWindow());
+            finishAudioBlock(outputStage.takeMeterWindow());
             return;
         }
         if (direct) {
@@ -3169,7 +3207,7 @@ public:
             displayedDirectTime.store(risco::directBytebeatTime(directSampleIndex, sampleRate),
                                       std::memory_order_relaxed);
             publishedScopeWriteIndex.store(scopeWriteIndex, std::memory_order_release);
-            publishOutputMeter(outputStage.takeMeterWindow());
+            finishAudioBlock(outputStage.takeMeterWindow());
             return;
         }
         const bool useFormula = formulaEnabled.load(std::memory_order_relaxed);
@@ -3370,7 +3408,7 @@ public:
         publishedLiveCycle.store(livePlaybackCycle, std::memory_order_relaxed);
         playheadSeconds.store(displayedTime, std::memory_order_relaxed);
         publishedScopeWriteIndex.store(scopeWriteIndex, std::memory_order_release);
-        publishOutputMeter(outputStage.takeMeterWindow());
+        finishAudioBlock(outputStage.takeMeterWindow());
     }
 
     void paint(juce::Graphics& g) override {
@@ -8857,6 +8895,7 @@ private:
         recoveryPool.addJob(new RecoveryJob(std::make_unique<risco::Song>(song), recoveryFile(), recoveryState, context), true);
     }
     void syncSongControls(bool resetMixerGates) {
+        maestrucMixerDirty = true;
         for (int stem = 0; stem < risco::Song::stemCount; ++stem) {
             const float pan = song.stemPan[static_cast<size_t>(stem)];
             stemPan[static_cast<size_t>(stem)].setValue(pan, juce::dontSendNotification);
@@ -9609,7 +9648,126 @@ private:
         currentPhraseGenerated = false;
         updateLiveDrawing(true);
     }
+    static std::optional<std::uint64_t> decimalSeed(const juce::String& value) {
+        const auto text = value.trim().toStdString();
+        std::uint64_t seed = 0;
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), seed);
+        if (text.empty() || text.size() > 20 || parsed.ec != std::errc{} ||
+            parsed.ptr != text.data() + text.size()) return std::nullopt;
+        return seed;
+    }
+
+    bool openMaestrucProject(const juce::File& file, juce::String& note) {
+        if (!file.hasFileExtension(".risco")) {
+            note = utf8("Escolha um projeto .risco.");
+            return false;
+        }
+        if (!loadFromFile(file)) {
+            note = status.getText();
+            return false;
+        }
+        return true;
+    }
+
+    void enableMaestruc() {
+        using rasgo::maestruc::MixerChannel;
+        maestrucLink = std::make_unique<rasgo::maestruc::Link>("Risco", RISCO_APP_VERSION);
+        auto& handlers = maestrucLink->handlers;
+        handlers.play = [this](juce::int64) {
+            if ((playing.load(std::memory_order_acquire) && activeSong.load(std::memory_order_acquire)) ||
+                seedTrackPreviewPlaying.load(std::memory_order_relaxed))
+                return;
+            playSongButton.onClick();
+        };
+        handlers.stop = [this] { stopButton.onClick(); };
+        handlers.tempo = [this](float bpm) {
+            if (!std::isfinite(bpm) || bpm < bpmSlider.getMinimum() || bpm > bpmSlider.getMaximum())
+                return;
+            bpmSlider.setValue(bpm, juce::sendNotificationSync);
+            refreshPlaybackAfterGridEdit();
+        };
+        handlers.seed = [this](const juce::String& text) {
+            if (const auto seed = decimalSeed(text)) {
+                seedSource.setSelectedId(1, juce::dontSendNotification);
+                updateGlitchControls();
+                seedInput.setText(juce::String(*seed), juce::dontSendNotification);
+            } else {
+                status.setText(utf8("Maestruc: use uma seed decimal de até 20 dígitos."),
+                               juce::dontSendNotification);
+            }
+        };
+        handlers.open = [this](const juce::File& file, juce::String& note) {
+            return openMaestrucProject(file, note);
+        };
+        handlers.state = [this](bool& active, juce::String& seed, float& bpm) {
+            active = playing.load(std::memory_order_acquire) ||
+                     seedTrackPreviewPlaying.load(std::memory_order_relaxed) ||
+                     formulaAuditionPlaying.load(std::memory_order_relaxed);
+            seed = seedInput.getText();
+            bpm = static_cast<float>(song.bpm);
+        };
+        handlers.mixerList = [this](std::vector<MixerChannel>& channels) {
+            channels.push_back({-1, "MASTER", juce::Decibels::gainToDecibels(song.masterGain, -90.0f),
+                                false, false, "nivel", -90.0f, 0.0f});
+            for (int stem = 0; stem < risco::Song::stemCount; ++stem) {
+                const auto index = static_cast<size_t>(stem);
+                channels.push_back({stem, "Stem " + juce::String(stem + 1) + " / " + stemRoleSelect[index].getText(),
+                                    juce::Decibels::gainToDecibels(song.stemGain[index], -90.0f),
+                                    stemMute[index].getToggleState(), stemSolo[index].getToggleState(),
+                                    "nivel,mudo,solo", -90.0f, juce::Decibels::gainToDecibels(1.5f)});
+            }
+        };
+        handlers.mixerSet = [this](int stem, const juce::String& control, float value) {
+            if (stem < -1 || stem >= risco::Song::stemCount) return false;
+            if (control == "nivel") {
+                auto& slider = stem == -1 ? masterSlider : stemGain[static_cast<size_t>(stem)];
+                const auto limit = juce::Decibels::gainToDecibels(float(slider.getMaximum()));
+                if (value > limit + 0.001f) return false;
+                slider.setValue(juce::Decibels::decibelsToGain(value, -90.0f), juce::sendNotificationSync);
+                return true;
+            }
+            if (stem == -1) return false;
+            const auto index = static_cast<size_t>(stem);
+            const bool enabled = value > 0.5f;
+            if (control == "mudo") {
+                stemMute[index].setToggleState(enabled, juce::dontSendNotification);
+                stemMuted[index].store(enabled, std::memory_order_release);
+            } else if (control == "solo") {
+                stemSolo[index].setToggleState(enabled, juce::dontSendNotification);
+                stemSoloed[index].store(enabled, std::memory_order_release);
+            } else {
+                return false;
+            }
+            return true;
+        };
+        refreshMaestruc();
+        if (!maestrucLink->start()) {
+            maestrucSoundGate.fecharEsperar();
+            maestrucLink.reset();
+            status.setText(utf8("Não foi possível iniciar o canal do Maestruc."),
+                           juce::dontSendNotification);
+        }
+    }
+
+    void refreshMaestruc() {
+        if (!maestrucLink) return;
+        const double rate = maestrucDeviceRate.load(std::memory_order_acquire);
+        if (rate != maestrucBridgeRate) {
+            maestrucSoundGate.fecharEsperar();
+            maestrucBridgeRate = rate;
+            if (rate > 0.0 && maestrucLink->openSoundBridge(1, rate, {"mix"}))
+                maestrucSoundGate.abrir(maestrucLink.get());
+        }
+        if (std::exchange(maestrucMixerDirty, false))
+            maestrucLink->mixerChanged();
+    }
+
     void timerCallback() override {
+        if (maestrucRequested && maestrucCloseRequested != 0) {
+            juce::JUCEApplication::getInstance()->systemRequestedQuit();
+            return;
+        }
+        refreshMaestruc();
         pruneAudioSnapshots();
         finishLibraryRead();
         if (formulaBrowser && formulaBrowser->isVisible())
@@ -10498,6 +10656,12 @@ private:
     std::atomic<bool> outputLufsMReady{false}, outputLufsSReady{false}, outputLufsIReady{false};
     std::atomic<bool> resetOutputLoudness{false};
     double sampleRate = 48000.0;
+    const bool maestrucRequested;
+    bool maestrucMixerDirty = false;
+    double maestrucBridgeRate = 0.0;
+    std::atomic<double> maestrucDeviceRate{0.0};
+    rasgo::maestruc::PortaoDeSom maestrucSoundGate;
+    std::unique_ptr<rasgo::maestruc::Link> maestrucLink;
     risco::OutputStage outputStage;
     unsigned long long sampleIndex = 0;
     std::uint64_t directSampleIndex = 0, scopeWriteIndex = 0;
@@ -10589,17 +10753,20 @@ public:
             quit();
             return;
         }
-        window = std::make_unique<MainWindow>();
+        const auto launchArguments = getCommandLineParameterArray();
+        if (launchArguments.contains("--maestruc")) std::signal(SIGTERM, requestMaestrucClose);
+        window = std::make_unique<MainWindow>(launchArguments);
     }
     void shutdown() override { window.reset(); }
 private:
     class MainWindow final : public juce::DocumentWindow {
     public:
-        MainWindow() : DocumentWindow("Risco", juce::Colour(0xff0b1220), allButtons) {
+        explicit MainWindow(const juce::StringArray& arguments)
+            : DocumentWindow("Risco", juce::Colour(0xff0b1220), allButtons) {
             setUsingNativeTitleBar(true);
             setIcon(juce::ImageFileFormat::loadFrom(BinaryData::icon48_png,
                                                    BinaryData::icon48_pngSize));
-            setContentOwned(new MainComponent(), true);
+            setContentOwned(new MainComponent(arguments), true);
             setResizable(true, true);
             setResizeLimits(1024, 720, 3840, 2160);
             const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
