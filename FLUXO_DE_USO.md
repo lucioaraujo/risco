@@ -147,7 +147,9 @@ flowchart TD
   já registradas no manifesto ficam disponíveis para retomada. Exportar WAV
   avulso ou stems cria uma quarta linha independente, com progresso, nome do
   arquivo atual e **Cancelar**. O painel abre ao começar a exportação e pode
-  ficar visível enquanto o instrumento toca.
+  ficar visível enquanto o instrumento toca. Com a grade parada, **Esc**
+  fecha o painel e devolve o foco ao botão **Tarefas**. **Enter** nesse botão
+  abre o painel de novo.
 - **Fórmula digitada** precisa de Compilar fórmula; Ouvir fórmula toca a
   expressão ao vivo. Guardar célula a põe no banco. Com REC armado, aplicar uma
   fórmula também a registra na performance e na grade.

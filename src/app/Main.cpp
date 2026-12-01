@@ -161,6 +161,24 @@ public:
         label.setFont(getComboBoxFont(box));
         label.setMinimumHorizontalScale(1.0f);
     }
+    void drawLabel(juce::Graphics& g, juce::Label& label) override {
+        const auto* box = dynamic_cast<const juce::ComboBox*>(label.getParentComponent());
+        if (box != nullptr && box->getComponentID() == "timbre") {
+            const auto selection = box->getSelectedId();
+            const auto area = label.getBorderSize().subtractedFrom(label.getLocalBounds());
+            const auto font = label.getFont();
+            if ((selection == 6 || selection == 7) &&
+                juce::TextLayout::getStringWidth(font, label.getText()) > float(area.getWidth())) {
+                g.setFont(font);
+                g.setColour(label.findColour(juce::Label::textColourId)
+                    .withMultipliedAlpha(label.isEnabled() ? 1.0f : 0.5f));
+                g.drawText(selection == 6 ? "AY-3-8910" : "YM2149", area,
+                           label.getJustificationType(), true);
+                return;
+            }
+        }
+        juce::LookAndFeel_V4::drawLabel(g, label);
+    }
     void drawLinearSlider(juce::Graphics& graphics, int x, int y, int width, int height,
                           float sliderPos, float minSliderPos, float maxSliderPos,
                           juce::Slider::SliderStyle style, juce::Slider& slider) override {
@@ -1129,6 +1147,7 @@ public:
         shapeDriveSlider.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xff1b4765));
         shapeDriveSlider.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xffe0f6ff));
         shapeDriveSlider.onValueChange = [this] { song.shapeDrive = float(shapeDriveSlider.getValue()); renderingDrive.store(song.shapeDrive); };
+        timbreSelect.setComponentID("timbre");
         refreshTimbreChoices();
         timbreSelect.setTooltip(utf8("Escolha o timbre e, abaixo, seus ajustes. Menus AY controlam o estudo expandido; menus Histórico controlam apenas AY-3-8910/YM2149: mixer, período de ruído e envelope compartilhados. Cada stem mantém estado próprio. Fórmulas diretas permanecem independentes."));
         timbreSelect.onChange = [this] {
@@ -3860,6 +3879,11 @@ public:
         }
         if (key.getKeyCode() == juce::KeyPress::escapeKey && playing.load(std::memory_order_acquire)) {
             stopButton.triggerClick(); return true;
+        }
+        if (key.getKeyCode() == juce::KeyPress::escapeKey && taskPanel.isVisible()) {
+            setTaskPanelVisible(false);
+            tasksButton.grabKeyboardFocus();
+            return true;
         }
         if ((key.getKeyCode() == 'z' || key.getKeyCode() == 'Z') &&
             (key.getModifiers().isCtrlDown() || key.getModifiers().isCommandDown()))
